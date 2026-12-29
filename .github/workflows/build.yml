@@ -24,13 +24,20 @@ on:
         required: false
         default: ''
         type: string
+      promote_run_id:
+        description: 'Optional: Existing Build Run ID (or URL) to publish to this version without rebuilding'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build:
     name: ${{ matrix.os }}
+    if: ${{ inputs.promote_run_id == '' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -346,13 +353,106 @@ jobs:
   release:
     name: Assign build to release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.version != ''
+    if: >-
+      always()
+      && (startsWith(github.ref, 'refs/tags/v') || inputs.version != '' || inputs.promote_run_id != '')
+      && (needs.build.result == 'success' || (inputs.promote_run_id != '' && needs.build.result == 'skipped'))
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v7
+      - name: Download artifacts from current build
+        if: ${{ inputs.promote_run_id == '' }}
+        uses: actions/download-artifact@v7
         with:
           path: release-artifacts
           merge-multiple: true
+
+      - name: Promote artifacts from existing build run
+        if: ${{ inputs.promote_run_id != '' }}
+        id: promote
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          RAW_VER="${{ inputs.version }}"
+          if [[ -z "$RAW_VER" ]]; then
+            echo "::error::When promote_run_id is set, you must also specify a target version (e.g. v1.0.0)."
+            exit 1
+          fi
+          CLEAN_VER="${RAW_VER#v}"
+          if [[ ! "$CLEAN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid version '$RAW_VER'. Expected format: vMAJOR.MINOR.PATCH (e.g. v1.0.1)"
+            exit 1
+          fi
+          TAG="v${CLEAN_VER}"
+          PREFIX="${{ env.ARTIFACT_PREFIX }}"
+
+          RAW_RUN="${{ inputs.promote_run_id }}"
+          RUN_ID="${RAW_RUN##*/runs/}"
+          RUN_ID="${RUN_ID%%/*}"
+          RUN_ID="${RUN_ID%%\?*}"
+          if [[ ! "$RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid promote_run_id '$RAW_RUN'. Pass a numeric GitHub Actions Run ID or full run URL."
+            exit 1
+          fi
+
+          RUN_META="$(gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha,conclusion,status)"
+          RUN_STATUS="$(jq -r '.status' <<< "$RUN_META")"
+          RUN_CONCLUSION="$(jq -r '.conclusion' <<< "$RUN_META")"
+          TARGET_SHA="$(jq -r '.headSha' <<< "$RUN_META")"
+
+          if [[ "$RUN_STATUS" != "completed" || "$RUN_CONCLUSION" != "success" ]]; then
+            echo "::error::Run ${RUN_ID} is not a completed successful build (status=${RUN_STATUS}, conclusion=${RUN_CONCLUSION})."
+            exit 1
+          fi
+
+          echo "target_sha=${TARGET_SHA}" >> "$GITHUB_OUTPUT"
+          echo "Promoting artifacts from run ${RUN_ID} (commit ${TARGET_SHA}) -> ${TAG}"
+
+          ROOT_DIR="$(pwd)"
+          mkdir -p raw-artifacts release-artifacts
+          gh run download "$RUN_ID" --repo "$GH_REPO" --dir raw-artifacts
+
+          FOUND=0
+          while IFS= read -r -d '' ZIP_FILE; do
+            FNAME="$(basename "$ZIP_FILE")"
+            case "$FNAME" in
+              *-linux-x86_64.zip)    PLAT="linux-x86_64" ;;
+              *-macos-universal.zip) PLAT="macos-universal" ;;
+              *-windows-x86_64.zip)  PLAT="windows-x86_64" ;;
+              *)
+                echo "Skipping non-release archive: ${FNAME}"
+                continue
+                ;;
+            esac
+
+            NEW_BASE="${PREFIX}-${TAG}-${PLAT}"
+            if [[ "$FNAME" == "${NEW_BASE}.zip" ]]; then
+              cp -a "$ZIP_FILE" "release-artifacts/${NEW_BASE}.zip"
+            else
+              WORK_DIR="$(mktemp -d)"
+              unzip -q "$ZIP_FILE" -d "$WORK_DIR"
+              rm -rf "${WORK_DIR}/__MACOSX"
+              TOP_DIR="$(find "$WORK_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+              if [[ -z "$TOP_DIR" ]]; then
+                echo "::error::Unexpected archive structure in ${FNAME} (no top-level directory)."
+                exit 1
+              fi
+              mv "$TOP_DIR" "${WORK_DIR}/${NEW_BASE}"
+              (cd "$WORK_DIR" && zip -r -y "${ROOT_DIR}/release-artifacts/${NEW_BASE}.zip" "${NEW_BASE}" >/dev/null)
+              rm -rf "$WORK_DIR"
+            fi
+
+            (cd release-artifacts && sha256sum "${NEW_BASE}.zip" > "${NEW_BASE}.sha256")
+            FOUND=$((FOUND + 1))
+          done < <(find raw-artifacts -type f -name '*.zip' -print0)
+
+          if [[ "$FOUND" -eq 0 ]]; then
+            echo "::error::No platform .zip artifacts found in run ${RUN_ID}."
+            exit 1
+          fi
+          ls -lh release-artifacts/
 
       - name: Upload to GitHub Release
         shell: bash
@@ -365,10 +465,19 @@ jobs:
           if [[ -z "$RAW" ]]; then
             RAW="${{ github.ref_name }}"
           fi
-          TAG="v${RAW#v}"
+          CLEAN="${RAW#v}"
+          if [[ ! "$CLEAN" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Invalid version '$RAW'. Expected format: vMAJOR.MINOR.PATCH (e.g. v1.0.1)"
+            exit 1
+          fi
+          TAG="v${CLEAN}"
           PREFIX="${{ env.ARTIFACT_PREFIX }}"
           TITLE="${{ env.RELEASE_TITLE }}"
           PRODUCT="${{ env.PRODUCT_NAME }}"
+          TARGET_SHA="${{ steps.promote.outputs.target_sha }}"
+          if [[ -z "$TARGET_SHA" ]]; then
+            TARGET_SHA="${{ github.sha }}"
+          fi
 
           cat > release-notes.md <<EOF
           # ${TITLE} ${TAG}
@@ -455,7 +564,7 @@ jobs:
           else
             gh release create "$TAG" release-artifacts/* \
               --repo "$GH_REPO" \
-              --target "${{ github.sha }}" \
+              --target "$TARGET_SHA" \
               --title "${TITLE} ${TAG}" \
               --notes-file release-notes.md
           fi
