@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<JUCERPROJECT id="S0qq3W" name="TomBoy" projectType="audioplug" useAppConfig="0"
+              addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" version="0.9.0" companyName="Haba the Jut"
+              companyWebsite="https://hagenbarz.de" companyEmail="mail@hagenbarz.de"
+              pluginFormats="buildLV2,buildStandalone,buildVST3" pluginCharacteristicsValue="pluginIsSynth,pluginWantsMidiIn"
+              pluginManufacturerCode="HbTJ" pluginCode="TBoy">
+  <MAINGROUP id="bkYh4d" name="TomBoy">
+    <GROUP id="{7FDC9A02-EDAF-2402-2048-6BB39F183FEE}" name="Source">
+      <FILE id="OoiBcC" name="PluginProcessor.cpp" compile="1" resource="0"
+            file="Source/PluginProcessor.cpp"/>
+      <FILE id="WM4Z7c" name="PluginProcessor.h" compile="0" resource="0"
+            file="Source/PluginProcessor.h"/>
+      <FILE id="RMMUnA" name="PluginEditor.cpp" compile="1" resource="0"
+            file="Source/PluginEditor.cpp"/>
+      <FILE id="dZfHzc" name="PluginEditor.h" compile="0" resource="0" file="Source/PluginEditor.h"/>
+      <FILE id="TbVce1" name="TomVoice.h" compile="0" resource="0" file="Source/TomVoice.h"/>
+      <FILE id="TbMst1" name="MasterBus.h" compile="0" resource="0" file="Source/MasterBus.h"/>
+      <FILE id="TbLaf1" name="TomBoyLookAndFeel.h" compile="0" resource="0"
+            file="Source/TomBoyLookAndFeel.h"/>
+      <GROUP id="{A4E2F90B-3B6C-4C12-901D-8E5F2A11C77B}" name="Presets">
+        <FILE id="TbPrm1" name="PresetManager.h" compile="0" resource="0"
+              file="Source/Presets/PresetManager.h"/>
+      </GROUP>
+      <GROUP id="{9C1D4B3A-7E2F-4A11-8B10-1A2B3C4D5E6F}" name="UI">
+        <FILE id="TbBrd1" name="BrandSignature.h" compile="0" resource="0"
+              file="Source/UI/BrandSignature.h"/>
+      </GROUP>
+    </GROUP>
+  </MAINGROUP>
+  <MODULES>
+    <MODULE id="juce_audio_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_audio_devices" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_audio_formats" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_audio_plugin_client" showAllCode="1" useLocalCopy="0"
+            useGlobalPath="1"/>
+    <MODULE id="juce_audio_processors" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_audio_processors_headless" showAllCode="1" useLocalCopy="0"
+            useGlobalPath="1"/>
+    <MODULE id="juce_audio_utils" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_core" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_data_structures" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_events" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_graphics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_gui_basics" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+    <MODULE id="juce_gui_extra" showAllCode="1" useLocalCopy="0" useGlobalPath="1"/>
+  </MODULES>
+  <JUCEOPTIONS JUCE_STRICT_REFCOUNTEDPOINTER="1" JUCE_VST3_CAN_REPLACE_VST2="0"/>
+  <EXPORTFORMATS>
+    <LINUX_MAKE targetFolder="Builds/LinuxMakefile">
+      <CONFIGURATIONS>
+        <CONFIGURATION isDebug="1" name="Debug" targetName="TomBoy" vst3BinaryLocation="$(HOME)'/.vst3/Haba the Jut'"/>
+        <CONFIGURATION isDebug="0" name="Release" targetName="TomBoy" vst3BinaryLocation="$(HOME)'/.vst3/Haba the Jut'"/>
+      </CONFIGURATIONS>
+      <MODULEPATHS>
+        <MODULEPATH id="juce_audio_basics" path="../../../git/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_devices" path="../../../git/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_formats" path="../../../git/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_plugin_client" path="../../../git/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_processors" path="../../../git/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_processors_headless" path="../../../git/JUCE/modules"/>
+        <MODULEPATH id="juce_audio_utils" path="../../../git/JUCE/modules"/>
+        <MODULEPATH id="juce_core" path="../../../git/JUCE/modules"/>
+        <MODULEPATH id="juce_data_structures" path="../../../git/JUCE/modules"/>
+        <MODULEPATH id="juce_events" path="../../../git/JUCE/modules"/>
+        <MODULEPATH id="juce_graphics" path="../../../git/JUCE/modules"/>
+        <MODULEPATH id="juce_gui_basics" path="../../../git/JUCE/modules"/>
+        <MODULEPATH id="juce_gui_extra" path="../../../git/JUCE/modules"/>
+      </MODULEPATHS>
+    </LINUX_MAKE>
+  </EXPORTFORMATS>
+</JUCERPROJECT>
