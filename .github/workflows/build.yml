@@ -397,13 +397,18 @@ jobs:
             exit 1
           fi
 
-          RUN_META="$(gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha,conclusion,status)"
-          RUN_STATUS="$(jq -r '.status' <<< "$RUN_META")"
-          RUN_CONCLUSION="$(jq -r '.conclusion' <<< "$RUN_META")"
+          RUN_META="$(gh run view "$RUN_ID" --repo "$GH_REPO" --json headSha,jobs)"
           TARGET_SHA="$(jq -r '.headSha' <<< "$RUN_META")"
+          FAILED_BUILDS="$(jq -r '
+            .jobs
+            | map(select(.name == "ubuntu-24.04" or .name == "macos-latest" or .name == "windows-latest"))
+            | if length == 0 then "no build jobs found"
+              else (map(select(.conclusion != "success") | "\(.name) (\(.status)/\(.conclusion // "none"))") | join(", "))
+              end
+          ' <<< "$RUN_META")"
 
-          if [[ "$RUN_STATUS" != "completed" || "$RUN_CONCLUSION" != "success" ]]; then
-            echo "::error::Run ${RUN_ID} is not a completed successful build (status=${RUN_STATUS}, conclusion=${RUN_CONCLUSION})."
+          if [[ -n "$FAILED_BUILDS" ]]; then
+            echo "::error::Cannot promote run ${RUN_ID}: build jobs not all successful (${FAILED_BUILDS})."
             exit 1
           fi
 
