@@ -14,6 +14,62 @@
 namespace tomboy
 {
 
+// Smooth C1-continuous Padé [3/2] tanh approximation (exact value 1.0 and slope 0.0 at |x| = 3)
+inline float fastTanh (float x) noexcept
+{
+    if (x <= -3.0f) return -1.0f;
+    if (x >=  3.0f) return  1.0f;
+    const float x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
+
+inline float softLimitSample (float x) noexcept
+{
+    constexpr float knee    = 0.88f;
+    constexpr float invSpan = 1.0f / (1.0f - knee);
+    const float ax = std::abs (x);
+    if (ax <= knee)
+        return x;
+    const float excess  = (ax - knee) * invSpan;
+    const float limited = knee + (1.0f - knee) * fastTanh (excess);
+    return (x >= 0.0f) ? limited : -limited;
+}
+
+// Precomputed per-block parameters for MasterBus (avoids per-sample divisions & tanh(asym))
+struct MasterBlockParams
+{
+    float punchAmount      = 0.0f;
+    bool  hasPunch         = false;
+    bool  hasDrive         = false;
+    float preGain          = 1.0f;
+    float asym             = 0.0f;
+    float tanhAsym         = 0.0f;
+    float compWet          = 0.0f;
+    float dryWeight        = 1.0f;
+    float outputGainLinear = 1.0f;
+
+    static MasterBlockParams make (float punch, float drive, float outGainLin) noexcept
+    {
+        MasterBlockParams p;
+        p.punchAmount      = punch;
+        p.hasPunch         = (punch > 0.0001f);
+        p.hasDrive         = (drive > 0.0001f);
+        p.outputGainLinear = outGainLin;
+
+        if (p.hasDrive)
+        {
+            p.preGain   = 1.0f + drive * drive * 7.5f + drive * 1.5f;
+            p.asym      = 0.08f * drive;
+            p.tanhAsym  = fastTanh (p.asym);
+            const float comp = 1.0f / (1.0f + drive * 0.58f);
+            const float wet  = juce::jmin (1.0f, drive * 1.8f);
+            p.compWet   = comp * wet;
+            p.dryWeight = 1.0f - wet;
+        }
+        return p;
+    }
+};
+
 // Master stereo bus: Transient Punch Shaper + Analog Drive/Saturation + DC Blocker + Soft Limiter
 // (Deliberately no reverb per specification)
 class MasterBus
@@ -43,82 +99,85 @@ public:
         dcPrevInR = dcPrevOutR = 0.0f;
     }
 
+    bool isSilent() const noexcept
+    {
+        constexpr float eps = 1.0e-7f;
+        return fastEnv < eps
+            && slowEnv < eps
+            && std::abs (dcPrevOutL) < eps
+            && std::abs (dcPrevOutR) < eps
+            && std::abs (dcPrevInL)  < eps
+            && std::abs (dcPrevInR)  < eps;
+    }
+
+    void flushDenormals() noexcept
+    {
+        constexpr float eps = 1.0e-9f;
+        if (fastEnv < eps)               fastEnv    = 0.0f;
+        if (slowEnv < eps)               slowEnv    = 0.0f;
+        if (std::abs (dcPrevOutL) < eps) dcPrevOutL = 0.0f;
+        if (std::abs (dcPrevOutR) < eps) dcPrevOutR = 0.0f;
+        if (std::abs (dcPrevInL)  < eps) dcPrevInL  = 0.0f;
+        if (std::abs (dcPrevInR)  < eps) dcPrevInR  = 0.0f;
+    }
+
     void processStereoSample (float& sampleL,
                               float& sampleR,
-                              float punchAmount,
-                              float driveAmount,
-                              float outputGainLinear) noexcept
+                              const MasterBlockParams& p) noexcept
     {
         // 1. DC Blocker (keeps sub pitch sweeps tight)
         const float hpL = sampleL - dcPrevInL + dcCoeff * dcPrevOutL;
-        dcPrevInL = sampleL;
+        dcPrevInL  = sampleL;
         dcPrevOutL = hpL;
 
         const float hpR = sampleR - dcPrevInR + dcCoeff * dcPrevOutR;
-        dcPrevInR = sampleR;
+        dcPrevInR  = sampleR;
         dcPrevOutR = hpR;
 
         float l = hpL;
         float r = hpR;
 
         // 2. Transient Punch Shaper
-        const float detector = juce::jmax (std::abs (l), std::abs (r));
-
-        if (detector > fastEnv)
-            fastEnv = fastAttackCoeff * fastEnv + (1.0f - fastAttackCoeff) * detector;
-        else
-            fastEnv = fastReleaseCoeff * fastEnv + (1.0f - fastReleaseCoeff) * detector;
-
-        if (detector > slowEnv)
-            slowEnv = slowAttackCoeff * slowEnv + (1.0f - slowAttackCoeff) * detector;
-        else
-            slowEnv = slowReleaseCoeff * slowEnv + (1.0f - slowReleaseCoeff) * detector;
-
-        if (punchAmount > 0.0001f)
+        if (p.hasPunch)
         {
-            const float transient = juce::jmax (0.0f, fastEnv - slowEnv);
-            // Boost attack transients musically (+0 dB to ~+10 dB peak push)
-            const float punchGain = 1.0f + punchAmount * juce::jmin (2.4f, transient * 9.5f);
-            l *= punchGain;
-            r *= punchGain;
+            const float detector = juce::jmax (std::abs (l), std::abs (r));
+
+            const float fastC = (detector > fastEnv) ? fastAttackCoeff : fastReleaseCoeff;
+            fastEnv = fastC * fastEnv + (1.0f - fastC) * detector;
+
+            const float slowC = (detector > slowEnv) ? slowAttackCoeff : slowReleaseCoeff;
+            slowEnv = slowC * slowEnv + (1.0f - slowC) * detector;
+
+            const float transient = fastEnv - slowEnv;
+            if (transient > 0.0f)
+            {
+                const float punchGain = 1.0f + p.punchAmount * juce::jmin (2.4f, transient * 9.5f);
+                l *= punchGain;
+                r *= punchGain;
+            }
+        }
+        else if (fastEnv > 0.0f || slowEnv > 0.0f)
+        {
+            fastEnv *= fastReleaseCoeff;
+            slowEnv *= slowReleaseCoeff;
         }
 
-        // 3. Analog Saturation / Drive (warm asymmetric soft clip with auto-gain compensation)
-        if (driveAmount > 0.0001f)
+        // 3. Analog Saturation / Drive (warm asymmetric soft clip with precomputed auto-gain)
+        if (p.hasDrive)
         {
-            const float preGain = 1.0f + driveAmount * driveAmount * 7.5f + driveAmount * 1.5f;
-            const float asym    = 0.08f * driveAmount;
-            const float comp    = 1.0f / (1.0f + driveAmount * 0.58f);
+            const float satL = fastTanh ((l * p.preGain) + p.asym) - p.tanhAsym;
+            const float satR = fastTanh ((r * p.preGain) + p.asym) - p.tanhAsym;
 
-            const float satL = std::tanh ((l * preGain) + asym) - std::tanh (asym);
-            const float satR = std::tanh ((r * preGain) + asym) - std::tanh (asym);
-
-            // Blend dry/wet slightly at low drive for smooth transition
-            const float wet = juce::jmin (1.0f, driveAmount * 1.8f);
-            l = l * (1.0f - wet) + (satL * comp) * wet;
-            r = r * (1.0f - wet) + (satR * comp) * wet;
+            l = l * p.dryWeight + satL * p.compWet;
+            r = r * p.dryWeight + satR * p.compWet;
         }
 
         // 4. Master output gain + transparent safety ceiling
-        l *= outputGainLinear;
-        r *= outputGainLinear;
-
-        sampleL = softLimit (l);
-        sampleR = softLimit (r);
+        sampleL = softLimitSample (l * p.outputGainLinear);
+        sampleR = softLimitSample (r * p.outputGainLinear);
     }
 
 private:
-    static float softLimit (float x) noexcept
-    {
-        constexpr float knee = 0.88f;
-        const float ax = std::abs (x);
-        if (ax <= knee)
-            return x;
-        const float excess = (ax - knee) / (1.0f - knee);
-        const float limited = knee + (1.0f - knee) * std::tanh (excess);
-        return (x >= 0.0f) ? limited : -limited;
-    }
-
     float sampleRate       = 44100.0f;
     float fastAttackCoeff  = 0.9f;
     float fastReleaseCoeff = 0.99f;
@@ -152,6 +211,24 @@ public:
         dcPrevInR = dcPrevOutR = 0.0f;
     }
 
+    bool isSilent() const noexcept
+    {
+        constexpr float eps = 1.0e-7f;
+        return std::abs (dcPrevOutL) < eps
+            && std::abs (dcPrevOutR) < eps
+            && std::abs (dcPrevInL)  < eps
+            && std::abs (dcPrevInR)  < eps;
+    }
+
+    void flushDenormals() noexcept
+    {
+        constexpr float eps = 1.0e-9f;
+        if (std::abs (dcPrevOutL) < eps) dcPrevOutL = 0.0f;
+        if (std::abs (dcPrevOutR) < eps) dcPrevOutR = 0.0f;
+        if (std::abs (dcPrevInL)  < eps) dcPrevInL  = 0.0f;
+        if (std::abs (dcPrevInR)  < eps) dcPrevInR  = 0.0f;
+    }
+
     void processStereoSample (float& sampleL, float& sampleR) noexcept
     {
         const float hpL = sampleL - dcPrevInL + dcCoeff * dcPrevOutL;
@@ -162,22 +239,11 @@ public:
         dcPrevInR  = sampleR;
         dcPrevOutR = hpR;
 
-        sampleL = softLimit (hpL);
-        sampleR = softLimit (hpR);
+        sampleL = softLimitSample (hpL);
+        sampleR = softLimitSample (hpR);
     }
 
 private:
-    static float softLimit (float x) noexcept
-    {
-        constexpr float knee = 0.88f;
-        const float ax = std::abs (x);
-        if (ax <= knee)
-            return x;
-        const float excess  = (ax - knee) / (1.0f - knee);
-        const float limited = knee + (1.0f - knee) * std::tanh (excess);
-        return (x >= 0.0f) ? limited : -limited;
-    }
-
     float dcCoeff    = 0.997f;
     float dcPrevInL  = 0.0f;
     float dcPrevOutL = 0.0f;

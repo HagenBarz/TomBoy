@@ -18,6 +18,7 @@
 #include "../TomVoice.h"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <map>
 #include <mutex>
@@ -257,6 +258,7 @@ public:
             currentIndex_ = defIdx;
             currentRelativePath_ = presets_[static_cast<size_t> (defIdx)].relativePath;
         }
+        changeGeneration_.fetch_add (1u, std::memory_order_release);
     }
 
     /** Restores all factory XML presets without touching user files or folders. */
@@ -267,12 +269,19 @@ public:
         getUserPresetsDirectory().createDirectory();
         writeFactoryPresetsLocked (true);
         rescanLocked();
+        changeGeneration_.fetch_add (1u, std::memory_order_release);
     }
 
     void rescan()
     {
         std::lock_guard<std::mutex> lock (mutex_);
         rescanLocked();
+        changeGeneration_.fetch_add (1u, std::memory_order_release);
+    }
+
+    uint32_t getChangeGeneration() const noexcept
+    {
+        return changeGeneration_.load (std::memory_order_acquire);
     }
 
     int getNumPresets() const
@@ -321,10 +330,12 @@ public:
             {
                 currentIndex_ = found;
                 currentRelativePath_ = presets_[static_cast<size_t> (found)].relativePath;
+                changeGeneration_.fetch_add (1u, std::memory_order_release);
                 return;
             }
             currentIndex_ = -1;
             currentRelativePath_ = relPath;
+            changeGeneration_.fetch_add (1u, std::memory_order_release);
             return;
         }
 
@@ -333,6 +344,7 @@ public:
             const int clamped = std::clamp (fallbackIndex, 0, static_cast<int> (presets_.size()) - 1);
             currentIndex_ = clamped;
             currentRelativePath_ = presets_[static_cast<size_t> (clamped)].relativePath;
+            changeGeneration_.fetch_add (1u, std::memory_order_release);
         }
     }
 
@@ -391,6 +403,7 @@ public:
                 currentIndex_ = -1;
                 currentRelativePath_ = makeRelativePath (file);
             }
+            changeGeneration_.fetch_add (1u, std::memory_order_release);
         }
         return true;
     }
@@ -434,6 +447,7 @@ public:
             currentIndex_ = -1;
             currentRelativePath_ = file.getFileNameWithoutExtension();
         }
+        changeGeneration_.fetch_add (1u, std::memory_order_release);
         return true;
     }
 
@@ -675,6 +689,7 @@ private:
     FolderNode rootNode_;
     int currentIndex_ = -1;
     juce::String currentRelativePath_;
+    std::atomic<uint32_t> changeGeneration_ { 0 };
 };
 
 } // namespace tomboy

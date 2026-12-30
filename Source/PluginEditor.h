@@ -67,6 +67,7 @@ public:
     void setChromaticState (bool chromaticActive, bool isSelectedSource) noexcept;
 
     void paint (juce::Graphics& g) override;
+    void resized() override;
     void mouseDown (const juce::MouseEvent& e) override;
     void mouseUp (const juce::MouseEvent& e) override;
     void mouseEnter (const juce::MouseEvent&) override { hovered = true; repaint(); }
@@ -77,6 +78,7 @@ private:
     juce::String name;
     juce::String midiNoteLabel;
     juce::Colour accent;
+    juce::Rectangle<float> ledRect;
 
     float midiLedLevel  = 0.0f;
     bool chromaticMode  = false;
@@ -177,7 +179,9 @@ private:
     float meterSmoothR      = 0.0f;
     bool  lastChromaticMode = false;
     int   lastChromTom      = 0;
-    juce::String lastPresetName;
+    uint32_t lastPresetGen  = 0;
+    std::atomic<float>* playModeParamPtr = nullptr;
+    std::atomic<float>* chromTomParamPtr = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TomBoyAudioProcessorEditor)
 };

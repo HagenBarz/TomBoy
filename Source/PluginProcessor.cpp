@@ -475,6 +475,7 @@ void TomBoyAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const float punchAmount = masterPunchPtr->load (std::memory_order_relaxed);
     const float driveAmount = masterDrivePtr->load (std::memory_order_relaxed);
     const float masterGain  = juce::Decibels::decibelsToGain (masterLevelPtr->load (std::memory_order_relaxed));
+    const auto  masterParams = tomboy::MasterBlockParams::make (punchAmount, driveAmount, masterGain);
 
     // Update live pan, level & output routing per tom
     std::array<float, kNumToms> livePan {};
@@ -526,6 +527,44 @@ void TomBoyAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
     auto renderRange = [&] (int startSample, int endSample)
     {
+        // Compact active voices once per sub-block and determine which buses need processing
+        std::array<tomboy::TomVoice*, kNumVoices> activeVoices {};
+        std::array<int, kNumVoices> activeVoiceBus {};
+        int numActive = 0;
+        bool needMain = ! masterBus.isSilent();
+        std::array<bool, kNumAuxOuts> needAux {};
+
+        for (size_t a = 0; a < static_cast<size_t> (kNumAuxOuts); ++a)
+            needAux[a] = (auxOutL[a] != nullptr) && ! auxOutBuses[a].isSilent();
+
+        for (auto& v : voices)
+        {
+            if (! v.isActive())
+                continue;
+
+            const int ti = v.getTomIndex();
+            int bus = (ti >= 0 && ti < kNumToms) ? tomOutBus[static_cast<size_t> (ti)] : 0;
+            if (bus >= 1 && bus <= kNumAuxOuts && auxOutL[static_cast<size_t> (bus - 1)] != nullptr)
+                needAux[static_cast<size_t> (bus - 1)] = true;
+            else
+            {
+                bus = 0;
+                needMain = true;
+            }
+
+            activeVoices[static_cast<size_t> (numActive)]   = &v;
+            activeVoiceBus[static_cast<size_t> (numActive)] = bus;
+            ++numActive;
+        }
+
+        // True ~0% idle fast-path when no voice is sounding and all bus states are settled
+        bool anyAuxNeeded = false;
+        for (bool b : needAux)
+            anyAuxNeeded = anyAuxNeeded || b;
+
+        if (numActive == 0 && ! needMain && ! anyAuxNeeded)
+            return;
+
         for (int s = startSample; s < endSample; ++s)
         {
             float sumMainL = 0.0f;
@@ -533,61 +572,69 @@ void TomBoyAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             std::array<float, kNumAuxOuts> sumAuxL {};
             std::array<float, kNumAuxOuts> sumAuxR {};
 
-            for (auto& v : voices)
+            for (int i = 0; i < numActive; ++i)
             {
-                if (! v.isActive())
+                auto* v = activeVoices[static_cast<size_t> (i)];
+                if (! v->isActive())
                     continue;
 
-                const int ti = v.getTomIndex();
-                const int targetBus = (ti >= 0 && ti < kNumToms) ? tomOutBus[static_cast<size_t> (ti)] : 0;
-
-                if (targetBus >= 1 && targetBus <= kNumAuxOuts
-                    && auxOutL[static_cast<size_t> (targetBus - 1)] != nullptr)
+                const int bus = activeVoiceBus[static_cast<size_t> (i)];
+                if (bus > 0)
                 {
-                    const auto ai = static_cast<size_t> (targetBus - 1);
-                    v.processSample (sumAuxL[ai], sumAuxR[ai]);
+                    const auto ai = static_cast<size_t> (bus - 1);
+                    v->processSample (sumAuxL[ai], sumAuxR[ai]);
                 }
                 else
                 {
-                    v.processSample (sumMainL, sumMainR);
+                    v->processSample (sumMainL, sumMainR);
                 }
             }
 
-            masterBus.processStereoSample (sumMainL, sumMainR, punchAmount, driveAmount, masterGain);
-
-            if (mainOutL != nullptr && mainOutR != nullptr)
+            if (needMain)
             {
-                mainOutL[s] = sumMainL;
-                mainOutR[s] = sumMainR;
-                blockPeakL = juce::jmax (blockPeakL, std::abs (sumMainL));
-                blockPeakR = juce::jmax (blockPeakR, std::abs (sumMainR));
-            }
-            else if (mainOutL != nullptr)
-            {
-                const float mono = 0.5f * (sumMainL + sumMainR);
-                mainOutL[s] = mono;
-                blockPeakL = juce::jmax (blockPeakL, std::abs (mono));
-                blockPeakR = blockPeakL;
-            }
+                masterBus.processStereoSample (sumMainL, sumMainR, masterParams);
 
-            for (size_t a = 0; a < static_cast<size_t> (kNumAuxOuts); ++a)
-            {
-                if (auxOutL[a] == nullptr)
-                    continue;
-
-                auxOutBuses[a].processStereoSample (sumAuxL[a], sumAuxR[a]);
-
-                if (auxOutR[a] != nullptr)
+                if (mainOutL != nullptr && mainOutR != nullptr)
                 {
-                    auxOutL[a][s] = sumAuxL[a];
-                    auxOutR[a][s] = sumAuxR[a];
+                    mainOutL[s] = sumMainL;
+                    mainOutR[s] = sumMainR;
+                    blockPeakL = juce::jmax (blockPeakL, std::abs (sumMainL));
+                    blockPeakR = juce::jmax (blockPeakR, std::abs (sumMainR));
                 }
-                else
+                else if (mainOutL != nullptr)
                 {
-                    auxOutL[a][s] = 0.5f * (sumAuxL[a] + sumAuxR[a]);
+                    const float mono = 0.5f * (sumMainL + sumMainR);
+                    mainOutL[s] = mono;
+                    blockPeakL = juce::jmax (blockPeakL, std::abs (mono));
+                    blockPeakR = blockPeakL;
+                }
+            }
+
+            if (anyAuxNeeded)
+            {
+                for (size_t a = 0; a < static_cast<size_t> (kNumAuxOuts); ++a)
+                {
+                    if (! needAux[a])
+                        continue;
+
+                    auxOutBuses[a].processStereoSample (sumAuxL[a], sumAuxR[a]);
+
+                    if (auxOutR[a] != nullptr)
+                    {
+                        auxOutL[a][s] = sumAuxL[a];
+                        auxOutR[a][s] = sumAuxR[a];
+                    }
+                    else
+                    {
+                        auxOutL[a][s] = 0.5f * (sumAuxL[a] + sumAuxR[a]);
+                    }
                 }
             }
         }
+
+        masterBus.flushDenormals();
+        for (auto& aux : auxOutBuses)
+            aux.flushDenormals();
     };
 
     // 3. Sample-accurate MIDI event loop

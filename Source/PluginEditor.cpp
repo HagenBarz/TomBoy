@@ -122,8 +122,24 @@ void TriggerPad::setMidiLedLevel (float level) noexcept
     if (std::abs (clamped - midiLedLevel) > 0.005f)
     {
         midiLedLevel = clamped;
-        repaint();
+        if (! ledRect.isEmpty())
+            repaint (ledRect.expanded (4.0f).getSmallestIntegerContainer());
+        else
+            repaint();
     }
+}
+
+void TriggerPad::resized()
+{
+    const auto bounds = getLocalBounds().toFloat().reduced (0.5f);
+    auto content      = bounds.reduced (10.0f, 7.0f);
+    const auto topRow = content.removeFromTop (20.0f);
+    const auto nameFont = juce::Font (juce::FontOptions (14.2f, juce::Font::bold));
+    const float nameW   = juce::GlyphArrangement::getStringWidth (nameFont, name);
+    constexpr float ledSize = 6.5f;
+    ledRect = juce::Rectangle<float> (topRow.getX() + nameW + 7.0f,
+                                      topRow.getCentreY() - ledSize * 0.5f,
+                                      ledSize, ledSize);
 }
 
 void TriggerPad::setChromaticState (bool chromaticActive, bool isSelectedSource) noexcept
@@ -168,12 +184,7 @@ void TriggerPad::paint (juce::Graphics& g)
     auto topRow = content.removeFromTop (20.0f);
     g.drawText (name, topRow, juce::Justification::centredLeft, false);
 
-    // Subtle MIDI indicator LED next to the Tom title
-    const float nameW   = juce::GlyphArrangement::getStringWidth (nameFont, name);
-    const float ledSize = 6.5f;
-    const auto ledRect  = juce::Rectangle<float> (topRow.getX() + nameW + 7.0f,
-                                                  topRow.getCentreY() - ledSize * 0.5f,
-                                                  ledSize, ledSize);
+    // Subtle MIDI indicator LED next to the Tom title (position cached in resized())
     if (midiLedLevel > 0.02f)
     {
         g.setColour (accent.withAlpha (0.28f * midiLedLevel));
@@ -332,6 +343,9 @@ TomBoyAudioProcessorEditor::TomBoyAudioProcessorEditor (TomBoyAudioProcessor& p)
     };
 
     auto& apvts = audioProcessor.getAPVTS();
+    playModeParamPtr = apvts.getRawParameterValue ("play_mode");
+    chromTomParamPtr = apvts.getRawParameterValue ("chrom_tom");
+
     for (int t = 0; t < TomBoyAudioProcessor::kNumToms; ++t)
     {
         auto& strip = strips[static_cast<size_t> (t)];
@@ -439,9 +453,9 @@ TomBoyAudioProcessorEditor::~TomBoyAudioProcessorEditor()
 //==============================================================================
 void TomBoyAudioProcessorEditor::updatePresetLabel()
 {
-    const auto name = audioProcessor.getPresetManager().getCurrentPresetName();
-    lastPresetName = name;
-    presetMenuBtn.setButtonText (name);
+    const auto& pm = audioProcessor.getPresetManager();
+    lastPresetGen = pm.getChangeGeneration();
+    presetMenuBtn.setButtonText (pm.getCurrentPresetName());
 }
 
 void TomBoyAudioProcessorEditor::selectPreset (int index)
@@ -553,9 +567,9 @@ void TomBoyAudioProcessorEditor::showPresetMenu()
 
 void TomBoyAudioProcessorEditor::updateModeUI()
 {
-    const bool chrom = audioProcessor.getAPVTS().getRawParameterValue ("play_mode")->load() >= 0.5f;
+    const bool chrom = (playModeParamPtr != nullptr && playModeParamPtr->load (std::memory_order_relaxed) >= 0.5f);
     const int srcTom = juce::jlimit (0, TomBoyAudioProcessor::kNumToms - 1,
-                                     juce::roundToInt (audioProcessor.getAPVTS().getRawParameterValue ("chrom_tom")->load()));
+                                     (chromTomParamPtr != nullptr) ? juce::roundToInt (chromTomParamPtr->load (std::memory_order_relaxed)) : 0);
 
     lastChromaticMode = chrom;
     lastChromTom      = srcTom;
@@ -574,13 +588,14 @@ void TomBoyAudioProcessorEditor::updateModeUI()
 
 void TomBoyAudioProcessorEditor::timerCallback()
 {
-    const auto pName = audioProcessor.getPresetManager().getCurrentPresetName();
-    if (pName != lastPresetName)
+    // Lock-free generation check (zero mutex locks or String allocations at 30 Hz when idle!)
+    const uint32_t gen = audioProcessor.getPresetManager().getChangeGeneration();
+    if (gen != lastPresetGen)
         updatePresetLabel();
 
-    const bool chrom = audioProcessor.getAPVTS().getRawParameterValue ("play_mode")->load() >= 0.5f;
+    const bool chrom = (playModeParamPtr != nullptr && playModeParamPtr->load (std::memory_order_relaxed) >= 0.5f);
     const int srcTom = juce::jlimit (0, TomBoyAudioProcessor::kNumToms - 1,
-                                     juce::roundToInt (audioProcessor.getAPVTS().getRawParameterValue ("chrom_tom")->load()));
+                                     (chromTomParamPtr != nullptr) ? juce::roundToInt (chromTomParamPtr->load (std::memory_order_relaxed)) : 0);
     if (chrom != lastChromaticMode || srcTom != lastChromTom)
         updateModeUI();
 
@@ -590,7 +605,7 @@ void TomBoyAudioProcessorEditor::timerCallback()
         auto& led = padMidiLed[static_cast<size_t> (t)];
         if (midiTrig > 0.0f)
             led = 1.0f;
-        else
+        else if (led > 0.0f)
             led *= 0.84f;
 
         if (led < 0.005f)
@@ -603,6 +618,8 @@ void TomBoyAudioProcessorEditor::timerCallback()
     const float pkR = audioProcessor.consumeOutputPeakR();
     meterSmoothL = juce::jmax (pkL, meterSmoothL * 0.84f);
     meterSmoothR = juce::jmax (pkR, meterSmoothR * 0.84f);
+    if (meterSmoothL < 0.002f) meterSmoothL = 0.0f;
+    if (meterSmoothR < 0.002f) meterSmoothR = 0.0f;
     stereoMeter.setLevels (meterSmoothL, meterSmoothR);
 }
 
