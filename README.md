@@ -4,31 +4,38 @@
 
 ---
 
-Hybrid Tom-Tom Synthesizer audio plugin (`VST3`, `LV2`, `AU`, `Standalone`) featuring a 4-tom kit architecture (`High`, `Mid`, `Low`, `Floor`) with 5 stereo outputs, expressive drumhead pitch-tension & stick-strike dynamics, per-hit humanization, switchable polyphonic chromatic playback, and an external XML preset browser.
+Hybrid Tom-Tom Synthesizer audio plugin (`VST3`, `LV2`, `AU`, `Standalone`) featuring a 4-tom kit architecture (`High`, `Mid`, `Low`, `Floor`) with 5 stereo outputs, physically inspired drumhead pitch-tension & stick-strike dynamics, per-hit humanization, switchable polyphonic chromatic playback, and an external XML preset browser.
 
-## Features
+## Sound Engine
 
-- **4-Tom Hybrid Synthesis Engine (`High`, `Mid`, `Low`, `Floor`)**:
-  - Velocity-sensitive pitch-swept analog body oscillator (`TUNE`, `SWEEP`, `DECAY`) with non-linear drumhead tension pitch-drop (`vel²`) and organic membrane settle
-  - Circular-membrane Bessel overtones & attack FM shell resonance (`SHELL`)
-  - Dual-layer stick/mallet strike transient (`SNAP`) combining a woody stick-on-head knock and bright mylar slap, plus a filtered Simmons/909-style air/noise burst (`NOISE`)
-  - Wide ~36 dB acoustic percussion dynamic range across velocity
-  - Individual equal-power stereo panning (`PAN`) and output level (`LEVEL`) per tom
-  - 8-voice polyphonic voice pool for clean, click-free rolls and fills
-- **Multi-Output Stereo Routing (5 Stereo Buses / 10 Channels)**:
-  - Per-tom output selector (`Main`, `Out 1`, `Out 2`, `Out 3`, `Out 4`) right inside each tom header
-  - `Main` routes through the Master FX bus; direct stereo outputs `Out 1–4` preserve stereo panning with dedicated DC blocking & safety limiting and bypass Master FX for individual DAW channel processing
-  - Output routing persists with your DAW session and stays intact when switching presets
+Each of the four tom voices (`High`, `Mid`, `Low`, `Floor`) runs an 8-voice polyphonic hybrid drum synthesizer designed to cover everything from classic analog drum machines (`808`, `909`, `Simmons SDS-V`) to expressive, acoustic-style tom kits:
+
+- **Membrane Body & Velocity-Coupled Pitch Tension (`TUNE`, `SWEEP`, `DECAY`)**
+  - A phase-locked fundamental oscillator with subtle second-harmonic warmth delivers consistent low-end punch.
+  - **Non-linear drumhead physics (`vel²`)**: Just like a real stretched drumhead, impact pitch behavior scales dynamically with strike force. Soft ghost notes start close to the resting fundamental with a tight drop, while hard hits raise the starting pitch significantly, slightly lengthen pitch relaxation, and introduce a slower secondary membrane tension glide as the head settles back to pitch.
+- **Circular-Membrane & Shell Overtones (`SHELL`)**
+  - Synthesizes inharmonic circular-membrane Bessel mode ratios (`1.594×` and `2.136×`) combined with velocity-responsive attack FM — smoothly transitioning from clean analog sine toms to resonant wooden drum shells and metallic industrial tones.
+- **Dual-Layer Stick / Mallet Strike & Head Air (`SNAP`, `NOISE`)**
+  - Models the stick impact in two layers: a damped low-mid **woody knock** (`360–1350 Hz`) for physical mallet weight and a dual-bandpass **mylar skin slap / stick-tip crack** (`850 Hz – 7.2 kHz`) that opens up dramatically on hard hits.
+  - Micro-attack separation (~`0.9 ms` body bloom behind the immediate stick impact) lets the attack transient sit cleanly in front of the fundamental.
+  - A separate filtered noise burst (`NOISE`) adds Simmons-style air rush and 909 membrane snap.
+- **True Percussion Dynamic Range (~36 dB)**
+  - Amplitude follows a wide `vel^2.15` percussion curve without an artificial loudness floor, paired with velocity-linked filter brightness, overtone excitation, stick crack, pitch tension, and subtle decay scaling — from delicate ghost taps to full-force accents.
+- **Per-Hit Humanization (`HUMANIZE`)**
+  - Independently varies each hit across micro-pitch (up to ±16 cents, staying strictly in tune even in Chromatic Mode), stick impact tone and filter cutoffs, shell overtone balance, decay/sweep, overtone phases (while keeping fundamental phase locked), and micro-level (±0.5 dB) to prevent machine-gunning on fast rolls and fills.
+
+## Routing, MIDI & Master Bus
+
+- **5 Stereo Outputs (10 Channels)**:
+  - Each tom header provides a dedicated output selector (`Main`, `Out 1`, `Out 2`, `Out 3`, `Out 4`).
+  - `Main` sums through the stereo **Master Bus** (`PUNCH` dual-envelope transient shaper, `DRIVE` asymmetric analog saturation with auto-gain compensation, 20 Hz DC blocker, `OUTPUT` gain, soft limiter, and stereo peak meter).
+  - Direct stereo outputs (`Out 1–4`) preserve each tom's stereo `PAN` with dedicated DC blocking and safety limiting while bypassing Master FX for individual DAW channel processing. Output routing is saved with your DAW project and remains intact when switching presets.
 - **Kit & Chromatic Modes**:
-  - **Kit Mode** with General MIDI 6-tom compatibility mapped onto 4 voices (`High`: `D2 / 50`, `Mid`: `B1 / 47` + higher pitched `C2 / 48`, `Low`: `A1 / 45`, `Floor`: `F1 / 41` + higher pitched `G1 / 43`)
-  - **Chromatic Mode** to play the selected tom voice polyphonically across the entire MIDI keyboard at concert pitch
-- **Master Processing Bus & Humanize**:
-  - Dual-envelope transient shaper (`PUNCH`), asymmetric analog saturation (`DRIVE`), per-hit organic variation (`HUMANIZE` across micro-pitch, stick tone, shell ring, decay, and level), master `OUTPUT` gain, transparent soft limiter, and stereo peak meter
-- **Minimalist Scalable UI & External XML Presets**:
-  - Proportionally scalable vector UI (`75%–200%`, locked aspect ratio)
-  - Clickable velocity-sensitive audition pads with subtle per-tom MIDI indicator LEDs
-  - On-demand parameter value readouts on hover/drag (with double-click reset) and styled hover tooltips
-  - 12 categorized factory XML presets (`Analog & Vintage`, `Acoustic & Tribal`, `Electronic & Heavy`) plus user preset saving under the platform application data folder (`Haba the Jut/TomBoy/Presets/`)
+  - **Kit Mode** supports General MIDI 6-tom playback mapped cleanly onto 4 columns: `High` (`D2 / 50`), `Mid` (`B1 / 47` + automatically higher-pitched `C2 / 48` Hi-Mid variant), `Low` (`A1 / 45`), and `Floor` (`F1 / 41` + automatically higher-pitched `G1 / 43` High-Floor variant) with matching panning and output routing.
+  - **Chromatic Mode** plays the selected tom voice polyphonically across the entire MIDI keyboard at concert pitch.
+- **UI & External XML Presets**:
+  - Proportionally scalable vector UI (`75%–200%`, locked aspect ratio) with clickable velocity-sensitive audition pads, subtle per-tom MIDI indicator LEDs, on-demand hover/drag value readouts (double-click to reset), and dark studio hover tooltips.
+  - 12 categorized factory XML presets (`Analog & Vintage`, `Acoustic & Tribal`, `Electronic & Heavy`) plus user preset saving under the platform application data folder (`Haba the Jut/TomBoy/Presets/`).
 
 ## Formats
 
