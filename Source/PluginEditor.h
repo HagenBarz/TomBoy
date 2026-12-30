@@ -159,6 +159,7 @@ private:
 
     juce::TextButton kitModeBtn   { "KIT" };
     juce::TextButton chromModeBtn { "CHROM" };
+    juce::TextButton tooltipsBtn  { "?" };
 
     // 4 Tom columns (High, Mid, Low, Floor)
     std::array<TomStrip, TomBoyAudioProcessor::kNumToms> strips;

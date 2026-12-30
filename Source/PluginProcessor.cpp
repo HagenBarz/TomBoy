@@ -709,6 +709,7 @@ void TomBoyAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     state.setProperty ("currentPresetPath", presetManager.getCurrentPresetRelativePath(), nullptr);
+    state.setProperty ("tooltipsEnabled", tooltipsEnabled.load (std::memory_order_relaxed), nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -722,6 +723,8 @@ void TomBoyAudioProcessor::setStateInformation (const void* data, int sizeInByte
             auto tree = juce::ValueTree::fromXml (*xml);
             const juce::String savedPath = tree.getProperty ("currentPresetPath", "").toString();
             const int legacyIdx = tree.getProperty ("currentPreset", 0);
+            const bool savedTooltips = static_cast<bool> (tree.getProperty ("tooltipsEnabled", true));
+            tooltipsEnabled.store (savedTooltips, std::memory_order_relaxed);
             apvts.replaceState (tree);
             presetManager.setCurrentPresetByRelativePath (savedPath, legacyIdx);
         }

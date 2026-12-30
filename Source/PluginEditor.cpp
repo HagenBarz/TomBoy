@@ -328,6 +328,26 @@ TomBoyAudioProcessorEditor::TomBoyAudioProcessorEditor (TomBoyAudioProcessor& p)
     content.addAndMakeVisible (kitModeBtn);
     content.addAndMakeVisible (chromModeBtn);
 
+    // Toggleable hover tooltips button ('?', Boomulator style)
+    tooltipsBtn.setClickingTogglesState (true);
+    tooltipsBtn.setColour (juce::TextButton::buttonOnColourId, tomboy::Palette::textMain);
+    tooltipsBtn.setColour (juce::TextButton::textColourOnId, tomboy::Palette::bg);
+    tooltipsBtn.setTooltip ("Show/hide hover tooltips");
+    const bool tipsOn = audioProcessor.areTooltipsEnabled();
+    tooltipsBtn.setToggleState (tipsOn, juce::dontSendNotification);
+    if (tipsOn)
+        tooltipWindow = std::make_unique<juce::TooltipWindow> (this, 650);
+    tooltipsBtn.onClick = [this]
+    {
+        const bool enabled = tooltipsBtn.getToggleState();
+        audioProcessor.setTooltipsEnabled (enabled);
+        if (enabled)
+            tooltipWindow = std::make_unique<juce::TooltipWindow> (this, 650);
+        else
+            tooltipWindow.reset();
+    };
+    content.addAndMakeVisible (tooltipsBtn);
+
     // 4 Tom columns
     static constexpr const char* kKnobSuffixes[8] = { "tune", "sweep", "decay", "shell", "snap", "noise", "pan", "level" };
     static constexpr const char* kKnobTitles[8]   = { "TUNE", "SWEEP", "DECAY", "SHELL", "SNAP", "NOISE", "PAN", "LEVEL" };
@@ -425,8 +445,6 @@ TomBoyAudioProcessorEditor::TomBoyAudioProcessorEditor (TomBoyAudioProcessor& p)
     content.addAndMakeVisible (*humanizeKnob);
     content.addAndMakeVisible (*levelKnob);
     content.addAndMakeVisible (stereoMeter);
-
-    tooltipWindow = std::make_unique<juce::TooltipWindow> (this, 700);
 
     updateModeUI();
 
@@ -599,6 +617,16 @@ void TomBoyAudioProcessorEditor::timerCallback()
     if (chrom != lastChromaticMode || srcTom != lastChromTom)
         updateModeUI();
 
+    const bool procTips = audioProcessor.areTooltipsEnabled();
+    if (tooltipsBtn.getToggleState() != procTips)
+    {
+        tooltipsBtn.setToggleState (procTips, juce::dontSendNotification);
+        if (procTips)
+            tooltipWindow = std::make_unique<juce::TooltipWindow> (this, 650);
+        else
+            tooltipWindow.reset();
+    }
+
     for (int t = 0; t < TomBoyAudioProcessor::kNumToms; ++t)
     {
         const float midiTrig = audioProcessor.consumeTomMidiVisual (t);
@@ -730,13 +758,15 @@ void TomBoyAudioProcessorEditor::layoutContent()
                                             headerBounds.getHeight() - 10);
         h.removeFromLeft (282);
 
-        auto modeArea = h.removeFromRight (126);
-        kitModeBtn.setBounds (modeArea.removeFromLeft (58));
-        modeArea.removeFromLeft (4);
-        chromModeBtn.setBounds (modeArea);
+        auto rightArea = h.removeFromRight (152);
+        tooltipsBtn.setBounds (rightArea.removeFromRight (26));
+        rightArea.removeFromRight (6);
+        kitModeBtn.setBounds (rightArea.removeFromLeft (54));
+        rightArea.removeFromLeft (4);
+        chromModeBtn.setBounds (rightArea);
 
         // Centered Boomulator-style XML preset bar: < [PresetSelectorButton] > [SAVE]
-        const int presetBarW = juce::jmin (356, h.getWidth() - 16);
+        const int presetBarW = juce::jmin (344, h.getWidth() - 16);
         auto presetArea = h.withSizeKeepingCentre (presetBarW, h.getHeight());
         prevPresetBtn.setBounds (presetArea.removeFromLeft (28));
         presetArea.removeFromLeft (4);

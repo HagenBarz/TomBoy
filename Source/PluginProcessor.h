@@ -61,6 +61,10 @@ public:
     bool loadPresetByIndex (int index);
     bool saveCurrentPresetToFile (const juce::File& file);
 
+    // UI Hover Tooltips toggle (persisted across editor reopen & DAW sessions)
+    bool areTooltipsEnabled() const noexcept { return tooltipsEnabled.load (std::memory_order_relaxed); }
+    void setTooltipsEnabled (bool enabled) noexcept { tooltipsEnabled.store (enabled, std::memory_order_relaxed); }
+
     // UI Pad Triggering & Live Metering (lock-free)
     void triggerTomFromUI (int tomIndex, float velocity = 0.88f) noexcept;
     float consumeTomMidiVisual (int tomIndex) noexcept;
@@ -111,6 +115,7 @@ private:
     std::array<std::atomic<float>, kNumToms> tomMidiPeak;
     std::atomic<float> outputPeakL { 0.0f };
     std::atomic<float> outputPeakR { 0.0f };
+    std::atomic<bool>  tooltipsEnabled { true };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (TomBoyAudioProcessor)
 };
