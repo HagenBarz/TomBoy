@@ -1,3 +1,11 @@
+/*
+  ==============================================================================
+
+    TomBoy - MasterBus.h
+
+  ==============================================================================
+*/
+
 #pragma once
 
 #include <JuceHeader.h>
@@ -121,6 +129,56 @@ private:
     float fastEnv = 0.0f;
     float slowEnv = 0.0f;
 
+    float dcPrevInL  = 0.0f;
+    float dcPrevOutL = 0.0f;
+    float dcPrevInR  = 0.0f;
+    float dcPrevOutR = 0.0f;
+};
+
+// Lightweight stereo direct-out conditioning (20 Hz DC blocker + transparent soft limiter)
+class StereoDirectOutBus
+{
+public:
+    void prepare (double newSampleRate) noexcept
+    {
+        const float sr = static_cast<float> (juce::jmax (8000.0, newSampleRate));
+        dcCoeff = std::exp (-juce::MathConstants<float>::twoPi * 20.0f / sr);
+        reset();
+    }
+
+    void reset() noexcept
+    {
+        dcPrevInL = dcPrevOutL = 0.0f;
+        dcPrevInR = dcPrevOutR = 0.0f;
+    }
+
+    void processStereoSample (float& sampleL, float& sampleR) noexcept
+    {
+        const float hpL = sampleL - dcPrevInL + dcCoeff * dcPrevOutL;
+        dcPrevInL  = sampleL;
+        dcPrevOutL = hpL;
+
+        const float hpR = sampleR - dcPrevInR + dcCoeff * dcPrevOutR;
+        dcPrevInR  = sampleR;
+        dcPrevOutR = hpR;
+
+        sampleL = softLimit (hpL);
+        sampleR = softLimit (hpR);
+    }
+
+private:
+    static float softLimit (float x) noexcept
+    {
+        constexpr float knee = 0.88f;
+        const float ax = std::abs (x);
+        if (ax <= knee)
+            return x;
+        const float excess  = (ax - knee) / (1.0f - knee);
+        const float limited = knee + (1.0f - knee) * std::tanh (excess);
+        return (x >= 0.0f) ? limited : -limited;
+    }
+
+    float dcCoeff    = 0.997f;
     float dcPrevInL  = 0.0f;
     float dcPrevOutL = 0.0f;
     float dcPrevInR  = 0.0f;

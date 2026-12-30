@@ -1,3 +1,11 @@
+/*
+  ==============================================================================
+
+    TomBoy - PluginEditor.h
+
+  ==============================================================================
+*/
+
 #pragma once
 
 #include <JuceHeader.h>
@@ -25,6 +33,7 @@ public:
     void resized() override;
     void mouseEnter (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+    void setKnobTooltip (const juce::String& text) { slider.setTooltip (text); }
 
 private:
     void updateHeaderLabel();
@@ -42,8 +51,9 @@ private:
 };
 
 //==============================================================================
-// Clickable audition trigger pad with MIDI/click glow feedback
-class TriggerPad : public juce::Component
+// Clickable audition trigger pad with subtle MIDI indicator LED
+class TriggerPad : public juce::Component,
+                   public juce::SettableTooltipClient
 {
 public:
     TriggerPad (int tomIdx,
@@ -53,7 +63,7 @@ public:
 
     std::function<void (int, float)> onTrigger;
 
-    void setFlashLevel (float level) noexcept;
+    void setMidiLedLevel (float level) noexcept;
     void setChromaticState (bool chromaticActive, bool isSelectedSource) noexcept;
 
     void paint (juce::Graphics& g) override;
@@ -68,7 +78,7 @@ private:
     juce::String midiNoteLabel;
     juce::Colour accent;
 
-    float flashLevel    = 0.0f;
+    float midiLedLevel  = 0.0f;
     bool chromaticMode  = false;
     bool selectedSource = false;
     bool hovered        = false;
@@ -95,6 +105,9 @@ class TomBoyAudioProcessorEditor : public juce::AudioProcessorEditor,
                                    private juce::Timer
 {
 public:
+    static constexpr int kBaseWidth  = 840;
+    static constexpr int kBaseHeight = 616;
+
     explicit TomBoyAudioProcessorEditor (TomBoyAudioProcessor&);
     ~TomBoyAudioProcessorEditor() override;
 
@@ -102,6 +115,17 @@ public:
     void resized() override;
 
 private:
+    struct ScaledContentView : public juce::Component
+    {
+        explicit ScaledContentView (TomBoyAudioProcessorEditor& ownerRef) : owner (ownerRef) {}
+        void paint (juce::Graphics& g) override { owner.paintContent (g); }
+        void resized() override                 { owner.layoutContent(); }
+
+        TomBoyAudioProcessorEditor& owner;
+    };
+
+    void paintContent (juce::Graphics& g);
+    void layoutContent();
     void timerCallback() override;
     void updateModeUI();
     void updatePresetLabel();
@@ -113,12 +137,16 @@ private:
     struct TomStrip
     {
         std::unique_ptr<TriggerPad> pad;
+        juce::ComboBox outBox;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> outAtt;
         std::array<std::unique_ptr<LabeledKnob>, 8> knobs;
         juce::Rectangle<int> cardBounds;
     };
 
     TomBoyAudioProcessor& audioProcessor;
     tomboy::TomBoyLookAndFeel lookAndFeel;
+    ScaledContentView content { *this };
+    std::unique_ptr<juce::TooltipWindow> tooltipWindow;
 
     // Header: External XML Preset Bar (< [Preset Menu] > [SAVE]) + Mode toggle
     juce::TextButton             prevPresetBtn { "<" };
@@ -132,11 +160,12 @@ private:
 
     // 4 Tom columns (High, Mid, Low, Floor)
     std::array<TomStrip, TomBoyAudioProcessor::kNumToms> strips;
-    std::array<float, TomBoyAudioProcessor::kNumToms> padGlow {};
+    std::array<float, TomBoyAudioProcessor::kNumToms> padMidiLed {};
 
-    // Master footer controls (Punch, Drive, Output — no Reverb)
+    // Master footer controls (Punch, Drive, Humanize, Output — no Reverb)
     std::unique_ptr<LabeledKnob> punchKnob;
     std::unique_ptr<LabeledKnob> driveKnob;
+    std::unique_ptr<LabeledKnob> humanizeKnob;
     std::unique_ptr<LabeledKnob> levelKnob;
     StereoPeakMeter stereoMeter;
 

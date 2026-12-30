@@ -1,3 +1,11 @@
+/*
+  ==============================================================================
+
+    TomBoy - PluginProcessor.h
+
+  ==============================================================================
+*/
+
 #pragma once
 
 #include <JuceHeader.h>
@@ -10,8 +18,9 @@
 class TomBoyAudioProcessor : public juce::AudioProcessor
 {
 public:
-    static constexpr int kNumToms   = tomboy::kNumToms;
-    static constexpr int kNumVoices = 8;
+    static constexpr int kNumToms    = tomboy::kNumToms;
+    static constexpr int kNumAuxOuts = 4;
+    static constexpr int kNumVoices  = 8;
 
     TomBoyAudioProcessor();
     ~TomBoyAudioProcessor() override;
@@ -54,7 +63,7 @@ public:
 
     // UI Pad Triggering & Live Metering (lock-free)
     void triggerTomFromUI (int tomIndex, float velocity = 0.88f) noexcept;
-    float consumeTomTriggerVisual (int tomIndex) noexcept;
+    float consumeTomMidiVisual (int tomIndex) noexcept;
     float consumeOutputPeakL() noexcept;
     float consumeOutputPeakR() noexcept;
 
@@ -76,27 +85,30 @@ private:
         std::atomic<float>* noise = nullptr;
         std::atomic<float>* pan   = nullptr;
         std::atomic<float>* level = nullptr;
+        std::atomic<float>* out   = nullptr;
     };
 
     tomboy::TomParams readTomParams (int tomIndex) const noexcept;
-    void triggerVoice (int tomIndex, int midiNote, float velocity, float overrideFreqHz) noexcept;
-    static int mapMidiNoteToKitTom (int midiNote) noexcept;
+    void triggerVoice (int tomIndex, int midiNote, float velocity, float overrideFreqHz, bool fromMidi) noexcept;
+    static int mapMidiNoteToKitTom (int midiNote, bool& isUpperVariant) noexcept;
 
     juce::AudioProcessorValueTreeState apvts;
     tomboy::PresetManager presetManager;
 
     std::array<TomParamPointers, kNumToms> tomParamPtrs;
-    std::atomic<float>* playModePtr    = nullptr;
-    std::atomic<float>* chromTomPtr    = nullptr;
-    std::atomic<float>* masterPunchPtr = nullptr;
-    std::atomic<float>* masterDrivePtr = nullptr;
-    std::atomic<float>* masterLevelPtr = nullptr;
+    std::atomic<float>* playModePtr       = nullptr;
+    std::atomic<float>* chromTomPtr       = nullptr;
+    std::atomic<float>* masterPunchPtr    = nullptr;
+    std::atomic<float>* masterDrivePtr    = nullptr;
+    std::atomic<float>* masterHumanizePtr = nullptr;
+    std::atomic<float>* masterLevelPtr    = nullptr;
 
     std::array<tomboy::TomVoice, kNumVoices> voices;
     tomboy::MasterBus masterBus;
+    std::array<tomboy::StereoDirectOutBus, kNumAuxOuts> auxOutBuses;
 
     std::array<std::atomic<float>, kNumToms> uiTriggerVel;
-    std::array<std::atomic<float>, kNumToms> tomVisualPeak;
+    std::array<std::atomic<float>, kNumToms> tomMidiPeak;
     std::atomic<float> outputPeakL { 0.0f };
     std::atomic<float> outputPeakR { 0.0f };
 

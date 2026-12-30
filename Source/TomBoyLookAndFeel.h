@@ -1,3 +1,11 @@
+/*
+  ==============================================================================
+
+    TomBoy - TomBoyLookAndFeel.h
+
+  ==============================================================================
+*/
+
 #pragma once
 
 #include <JuceHeader.h>
@@ -48,6 +56,9 @@ public:
         setColour (juce::TextButton::textColourOffId,         Palette::textMain);
         setColour (juce::TextButton::textColourOnId,          Palette::bg);
         setColour (juce::Label::textColourId,                 Palette::textMain);
+        setColour (juce::TooltipWindow::backgroundColourId,   Palette::surfaceDeep);
+        setColour (juce::TooltipWindow::textColourId,         Palette::textMain);
+        setColour (juce::TooltipWindow::outlineColourId,      Palette::tomAccents[0].withAlpha (0.65f));
     }
 
     void drawRotarySlider (juce::Graphics& g,
@@ -190,6 +201,44 @@ public:
 
         g.setColour (toggled ? base.brighter (0.25f) : Palette::border.brighter (0.14f));
         g.drawRoundedRectangle (bounds, 4.5f, 1.0f);
+    }
+
+    void drawComboBox (juce::Graphics& g, int width, int height, bool /*isButtonDown*/,
+                       int /*buttonX*/, int /*buttonY*/, int /*buttonW*/, int /*buttonH*/,
+                       juce::ComboBox& box) override
+    {
+        const auto bounds = juce::Rectangle<float> (0.5f, 0.5f,
+                                                    static_cast<float> (width) - 1.0f,
+                                                    static_cast<float> (height) - 1.0f);
+        auto fill = box.findColour (juce::ComboBox::backgroundColourId);
+        if (box.isMouseOver())
+            fill = fill.brighter (0.08f);
+
+        g.setColour (fill);
+        g.fillRoundedRectangle (bounds, 4.0f);
+
+        g.setColour (box.findColour (juce::ComboBox::outlineColourId));
+        g.drawRoundedRectangle (bounds, 4.0f, 1.0f);
+
+        const float cx = static_cast<float> (width) - 9.5f;
+        const float cy = static_cast<float> (height) * 0.5f;
+        juce::Path arrow;
+        arrow.startNewSubPath (cx - 2.8f, cy - 1.3f);
+        arrow.lineTo (cx, cy + 1.8f);
+        arrow.lineTo (cx + 2.8f, cy - 1.3f);
+        g.setColour (box.findColour (juce::ComboBox::arrowColourId));
+        g.strokePath (arrow, juce::PathStrokeType (1.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+
+    juce::Font getComboBoxFont (juce::ComboBox&) override
+    {
+        return juce::Font (juce::FontOptions (10.6f, juce::Font::bold));
+    }
+
+    void positionComboBoxText (juce::ComboBox& box, juce::Label& label) override
+    {
+        label.setBounds (5, 1, box.getWidth() - 18, box.getHeight() - 2);
+        label.setFont (getComboBoxFont (box));
     }
 
     juce::Font getTextButtonFont (juce::TextButton&, int /*buttonHeight*/) override

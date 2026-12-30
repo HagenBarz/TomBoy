@@ -35,6 +35,7 @@ struct FactoryPreset
     std::array<TomParams, kNumToms> toms; // 0: High, 1: Mid, 2: Low, 3: Floor
     float masterPunch;                    // 0..1
     float masterDrive;                    // 0..1
+    float masterHumanize;                 // 0..1
     float masterLevelDb;                  // -24..+6 dB
 };
 
@@ -94,7 +95,7 @@ public:
                     { 118.0f, 0.40f, 420.0f, 0.04f, 0.10f, 0.02f,  0.15f, 0.86f },
                     {  82.0f, 0.44f, 540.0f, 0.04f, 0.08f, 0.01f,  0.38f, 0.88f }
                 }},
-                0.22f, 0.12f, 0.0f
+                0.22f, 0.12f, 0.10f, 0.0f
             },
             {
                 "Analog & Vintage", "909 Punch",
@@ -104,7 +105,7 @@ public:
                     { 130.0f, 0.56f, 340.0f, 0.18f, 0.42f, 0.12f,  0.14f, 0.86f },
                     {  92.0f, 0.58f, 420.0f, 0.16f, 0.38f, 0.10f,  0.38f, 0.88f }
                 }},
-                0.48f, 0.24f, 0.0f
+                0.48f, 0.24f, 0.18f, 0.0f
             },
             {
                 "Analog & Vintage", "Simmons SDS-V",
@@ -114,7 +115,7 @@ public:
                     { 122.0f, 0.82f, 370.0f, 0.12f, 0.48f, 0.42f,  0.15f, 0.85f },
                     {  86.0f, 0.85f, 440.0f, 0.12f, 0.45f, 0.38f,  0.45f, 0.86f }
                 }},
-                0.55f, 0.32f, -0.5f
+                0.55f, 0.32f, 0.20f, -0.5f
             },
             {
                 "Analog & Vintage", "Lo-Fi Tape",
@@ -124,7 +125,7 @@ public:
                     { 108.0f, 0.42f, 280.0f, 0.22f, 0.20f, 0.18f,  0.10f, 0.86f },
                     {  76.0f, 0.44f, 340.0f, 0.20f, 0.18f, 0.16f,  0.30f, 0.88f }
                 }},
-                0.30f, 0.48f, -0.5f
+                0.30f, 0.48f, 0.32f, -0.5f
             },
 
             // =================================================================
@@ -138,7 +139,7 @@ public:
                     { 114.0f, 0.30f, 540.0f, 0.38f, 0.45f, 0.14f,  0.16f, 0.85f },
                     {  80.0f, 0.32f, 680.0f, 0.36f, 0.42f, 0.12f,  0.44f, 0.88f }
                 }},
-                0.35f, 0.14f, 0.0f
+                0.35f, 0.14f, 0.42f, 0.0f
             },
             {
                 "Acoustic & Tribal", "Melodic Tribal",
@@ -148,7 +149,7 @@ public:
                     { 146.8f, 0.24f, 690.0f, 0.28f, 0.30f, 0.07f,  0.12f, 0.86f },
                     { 110.0f, 0.25f, 820.0f, 0.26f, 0.28f, 0.06f,  0.36f, 0.88f }
                 }},
-                0.25f, 0.16f, 0.0f
+                0.25f, 0.16f, 0.38f, 0.0f
             },
             {
                 "Acoustic & Tribal", "Jazz Bop",
@@ -158,7 +159,7 @@ public:
                     { 168.0f, 0.22f, 560.0f, 0.44f, 0.38f, 0.10f,  0.14f, 0.84f },
                     { 120.0f, 0.24f, 660.0f, 0.42f, 0.35f, 0.09f,  0.38f, 0.86f }
                 }},
-                0.20f, 0.08f, 0.0f
+                0.20f, 0.08f, 0.46f, 0.0f
             },
             {
                 "Acoustic & Tribal", "Concert Timpani",
@@ -168,7 +169,7 @@ public:
                     {  98.0f, 0.16f, 1280.0f, 0.32f, 0.20f, 0.05f,  0.14f, 0.86f },
                     {  73.4f, 0.18f, 1480.0f, 0.30f, 0.18f, 0.05f,  0.38f, 0.88f }
                 }},
-                0.18f, 0.10f, 0.0f
+                0.18f, 0.10f, 0.35f, 0.0f
             },
 
             // =================================================================
@@ -182,7 +183,7 @@ public:
                     {  94.0f, 0.72f, 330.0f, 0.24f, 0.35f, 0.10f,  0.08f, 0.88f },
                     {  62.0f, 0.78f, 480.0f, 0.20f, 0.32f, 0.08f,  0.22f, 0.92f }
                 }},
-                0.62f, 0.54f, -1.0f
+                0.62f, 0.54f, 0.12f, -1.0f
             },
             {
                 "Electronic & Heavy", "Industrial Metal",
@@ -192,7 +193,7 @@ public:
                     { 138.0f, 0.56f, 640.0f, 0.76f, 0.64f, 0.28f,  0.15f, 0.84f },
                     {  90.0f, 0.60f, 780.0f, 0.72f, 0.60f, 0.24f,  0.45f, 0.86f }
                 }},
-                0.65f, 0.68f, -1.5f
+                0.65f, 0.68f, 0.25f, -1.5f
             },
             {
                 "Electronic & Heavy", "Electro Zap",
@@ -202,7 +203,7 @@ public:
                     { 158.0f, 0.96f, 260.0f, 0.14f, 0.54f, 0.20f,  0.16f, 0.85f },
                     { 102.0f, 0.98f, 320.0f, 0.12f, 0.50f, 0.18f,  0.48f, 0.86f }
                 }},
-                0.58f, 0.36f, -0.5f
+                0.58f, 0.36f, 0.08f, -0.5f
             },
             {
                 "Electronic & Heavy", "Sub Floor",
@@ -212,7 +213,7 @@ public:
                     {  72.0f, 0.52f, 540.0f, 0.06f, 0.20f, 0.04f,  0.06f, 0.88f },
                     {  50.0f, 0.58f, 720.0f, 0.05f, 0.18f, 0.03f,  0.16f, 0.92f }
                 }},
-                0.44f, 0.38f, -0.5f
+                0.44f, 0.38f, 0.14f, -0.5f
             }
         };
 
@@ -231,6 +232,7 @@ public:
 
             list.push_back ("master_punch");
             list.push_back ("master_drive");
+            list.push_back ("master_humanize");
             list.push_back ("master_level");
             return list;
         }();
@@ -531,9 +533,10 @@ private:
             addParam (prefix + "level", tp.level);
         }
 
-        addParam ("master_punch", p.masterPunch);
-        addParam ("master_drive", p.masterDrive);
-        addParam ("master_level", p.masterLevelDb);
+        addParam ("master_punch",    p.masterPunch);
+        addParam ("master_drive",    p.masterDrive);
+        addParam ("master_humanize", p.masterHumanize);
+        addParam ("master_level",    p.masterLevelDb);
 
         return xml;
     }

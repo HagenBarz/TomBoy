@@ -1,11 +1,13 @@
+/*
+  ==============================================================================
+
+    TomBoy - PluginEditor.cpp
+
+  ==============================================================================
+*/
+
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-
-namespace
-{
-constexpr int kEditorWidth  = 840;
-constexpr int kEditorHeight = 616;
-} // namespace
 
 //==============================================================================
 // LabeledKnob (Boomulator-style Title <-> Value swap on hover/drag)
@@ -114,12 +116,12 @@ TriggerPad::TriggerPad (int tomIdx,
     setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
-void TriggerPad::setFlashLevel (float level) noexcept
+void TriggerPad::setMidiLedLevel (float level) noexcept
 {
     const float clamped = juce::jlimit (0.0f, 1.0f, level);
-    if (std::abs (clamped - flashLevel) > 0.005f)
+    if (std::abs (clamped - midiLedLevel) > 0.005f)
     {
-        flashLevel = clamped;
+        midiLedLevel = clamped;
         repaint();
     }
 }
@@ -142,11 +144,7 @@ void TriggerPad::paint (juce::Graphics& g)
     if (hovered)
         bg = bg.brighter (0.07f);
     if (pressed)
-        bg = bg.interpolatedWith (accent, 0.28f);
-
-    const float glow = juce::jmax (flashLevel, pressed ? 0.45f : 0.0f);
-    if (glow > 0.01f)
-        bg = bg.interpolatedWith (accent, glow * 0.42f);
+        bg = bg.interpolatedWith (accent, 0.22f);
 
     g.setColour (bg);
     g.fillRoundedRectangle (bounds, 6.0f);
@@ -156,39 +154,46 @@ void TriggerPad::paint (juce::Graphics& g)
     g.setColour (accent.withAlpha (chromaticMode && ! selectedSource ? 0.32f : 0.95f));
     g.fillRoundedRectangle (barRect, 2.0f);
 
-    // Border highlight
-    const juce::Colour borderCol = (glow > 0.05f)
-        ? accent.withAlpha (0.55f + 0.45f * glow)
-        : ((chromaticMode && selectedSource) ? accent.withAlpha (0.75f) : tomboy::Palette::border);
+    // Border highlight (no MIDI flash on header — only the LED indicates MIDI)
+    const juce::Colour borderCol = (chromaticMode && selectedSource)
+        ? accent.withAlpha (0.75f)
+        : tomboy::Palette::border;
     g.setColour (borderCol);
     g.drawRoundedRectangle (bounds, 6.0f, (chromaticMode && selectedSource) ? 1.5f : 1.0f);
 
-    // Concentric hit ripple
-    if (glow > 0.04f)
+    auto content = bounds.reduced (10.0f, 7.0f);
+    const auto nameFont = juce::Font (juce::FontOptions (14.2f, juce::Font::bold));
+    g.setColour (tomboy::Palette::textMain.withAlpha (chromaticMode && ! selectedSource ? 0.55f : 1.0f));
+    g.setFont (nameFont);
+    auto topRow = content.removeFromTop (20.0f);
+    g.drawText (name, topRow, juce::Justification::centredLeft, false);
+
+    // Subtle MIDI indicator LED next to the Tom title
+    const float nameW   = juce::GlyphArrangement::getStringWidth (nameFont, name);
+    const float ledSize = 6.5f;
+    const auto ledRect  = juce::Rectangle<float> (topRow.getX() + nameW + 7.0f,
+                                                  topRow.getCentreY() - ledSize * 0.5f,
+                                                  ledSize, ledSize);
+    if (midiLedLevel > 0.02f)
     {
-        const float r = 8.0f + (1.0f - glow) * 22.0f;
-        g.setColour (accent.withAlpha (glow * 0.35f));
-        g.drawEllipse (bounds.getCentreX() - r, bounds.getCentreY() - r, r * 2.0f, r * 2.0f, 1.5f);
+        g.setColour (accent.withAlpha (0.28f * midiLedLevel));
+        g.fillEllipse (ledRect.expanded (1.8f * midiLedLevel));
+        g.setColour (accent.interpolatedWith (juce::Colours::white, 0.22f * midiLedLevel));
+        g.fillEllipse (ledRect);
+    }
+    else
+    {
+        g.setColour (accent.withAlpha (0.20f));
+        g.fillEllipse (ledRect);
     }
 
-    auto content = bounds.reduced (11.0f, 7.0f);
-    g.setColour (tomboy::Palette::textMain.withAlpha (chromaticMode && ! selectedSource ? 0.55f : 1.0f));
-    g.setFont (juce::Font (juce::FontOptions (14.5f, juce::Font::bold)));
-    g.drawText (name, content.removeFromTop (20.0f), juce::Justification::centredLeft, false);
-
     const juce::String badge = chromaticMode
-        ? (selectedSource ? "CHROM SRC" : "CLICK TO SELECT")
+        ? (selectedSource ? "CHROM SRC" : "SELECT")
         : ("MIDI " + midiNoteLabel);
 
     g.setColour (chromaticMode && selectedSource ? accent : tomboy::Palette::textMuted);
-    g.setFont (juce::Font (juce::FontOptions (10.2f, chromaticMode && selectedSource ? juce::Font::bold : juce::Font::plain)));
+    g.setFont (juce::Font (juce::FontOptions (10.0f, chromaticMode && selectedSource ? juce::Font::bold : juce::Font::plain)));
     g.drawText (badge, content, juce::Justification::centredLeft, false);
-
-    // Trigger LED
-    const float ledSize = 7.5f;
-    const auto ledRect = juce::Rectangle<float> (bounds.getRight() - 19.0f, bounds.getCentreY() - ledSize * 0.5f, ledSize, ledSize);
-    g.setColour (accent.withAlpha (0.22f + 0.78f * glow));
-    g.fillEllipse (ledRect);
 }
 
 void TriggerPad::mouseDown (const juce::MouseEvent& e)
@@ -196,7 +201,6 @@ void TriggerPad::mouseDown (const juce::MouseEvent& e)
     pressed = true;
     const float normY = juce::jlimit (0.0f, 1.0f, e.position.y / juce::jmax (1.0f, static_cast<float> (getHeight())));
     const float velocity = 0.68f + 0.32f * normY;
-    flashLevel = 1.0f;
     repaint();
 
     if (onTrigger)
@@ -260,6 +264,7 @@ TomBoyAudioProcessorEditor::TomBoyAudioProcessorEditor (TomBoyAudioProcessor& p)
     setLookAndFeel (&lookAndFeel);
 
     // External XML Preset Bar (< [Preset Menu] > [SAVE])
+    prevPresetBtn.setTooltip ("Load previous preset");
     prevPresetBtn.onClick = [this]
     {
         const auto& pm = audioProcessor.getPresetManager();
@@ -270,11 +275,13 @@ TomBoyAudioProcessorEditor::TomBoyAudioProcessorEditor (TomBoyAudioProcessor& p)
         const int next = (cur <= 0) ? (n - 1) : (cur - 1);
         selectPreset (next);
     };
-    addAndMakeVisible (prevPresetBtn);
+    content.addAndMakeVisible (prevPresetBtn);
 
+    presetMenuBtn.setTooltip ("Browse factory and user XML presets");
     presetMenuBtn.onClick = [this] { showPresetMenu(); };
-    addAndMakeVisible (presetMenuBtn);
+    content.addAndMakeVisible (presetMenuBtn);
 
+    nextPresetBtn.setTooltip ("Load next preset");
     nextPresetBtn.onClick = [this]
     {
         const auto& pm = audioProcessor.getPresetManager();
@@ -285,10 +292,11 @@ TomBoyAudioProcessorEditor::TomBoyAudioProcessorEditor (TomBoyAudioProcessor& p)
         const int next = (cur < 0) ? 0 : ((cur + 1) % n);
         selectPreset (next);
     };
-    addAndMakeVisible (nextPresetBtn);
+    content.addAndMakeVisible (nextPresetBtn);
 
+    savePresetBtn.setTooltip ("Save current kit settings as an XML preset");
     savePresetBtn.onClick = [this] { showSavePresetDialog(); };
-    addAndMakeVisible (savePresetBtn);
+    content.addAndMakeVisible (savePresetBtn);
 
     updatePresetLabel();
 
@@ -302,14 +310,26 @@ TomBoyAudioProcessorEditor::TomBoyAudioProcessorEditor (TomBoyAudioProcessor& p)
 
     kitModeBtn.setClickingTogglesState (false);
     chromModeBtn.setClickingTogglesState (false);
+    kitModeBtn.setTooltip ("Kit Mode: Trigger all 4 toms via General MIDI notes (F1/G1, A1, B1/C2, D2)");
+    chromModeBtn.setTooltip ("Chromatic Mode: Play the selected tom polyphonically across the entire MIDI keyboard");
     kitModeBtn.onClick   = [setPlayMode] { setPlayMode (0); };
     chromModeBtn.onClick = [setPlayMode] { setPlayMode (1); };
-    addAndMakeVisible (kitModeBtn);
-    addAndMakeVisible (chromModeBtn);
+    content.addAndMakeVisible (kitModeBtn);
+    content.addAndMakeVisible (chromModeBtn);
 
     // 4 Tom columns
     static constexpr const char* kKnobSuffixes[8] = { "tune", "sweep", "decay", "shell", "snap", "noise", "pan", "level" };
     static constexpr const char* kKnobTitles[8]   = { "TUNE", "SWEEP", "DECAY", "SHELL", "SNAP", "NOISE", "PAN", "LEVEL" };
+    static constexpr const char* kKnobTooltips[8] = {
+        "Fundamental resting pitch of the drumhead (Hz). Double-click to reset.",
+        "Pitch-drop depth on impact, dynamically scaled by velocity. Double-click to reset.",
+        "Membrane body decay time (ms). Double-click to reset.",
+        "Circular membrane overtones and FM shell resonance. Double-click to reset.",
+        "Stick/mallet knock and mylar head slap transient, velocity-sensitive. Double-click to reset.",
+        "Filtered Simmons/909-style air and membrane noise burst. Double-click to reset.",
+        "Equal-power stereo panorama (active on Main Out and stereo Out 1-4). Double-click to reset.",
+        "Individual tom output level. Double-click to reset."
+    };
 
     auto& apvts = audioProcessor.getAPVTS();
     for (int t = 0; t < TomBoyAudioProcessor::kNumToms; ++t)
@@ -322,6 +342,7 @@ TomBoyAudioProcessorEditor::TomBoyAudioProcessorEditor (TomBoyAudioProcessor& p)
             TomBoyAudioProcessor::getTomName (t),
             TomBoyAudioProcessor::getTomMidiLabel (t),
             accent);
+        strip.pad->setTooltip ("Click to audition (top = softer, bottom = harder). In Chromatic Mode, click to select this tom as sound source.");
 
         strip.pad->onTrigger = [this] (int tomIdx, float vel)
         {
@@ -334,7 +355,28 @@ TomBoyAudioProcessorEditor::TomBoyAudioProcessorEditor (TomBoyAudioProcessor& p)
             }
             audioProcessor.triggerTomFromUI (tomIdx, vel);
         };
-        addAndMakeVisible (*strip.pad);
+        content.addAndMakeVisible (*strip.pad);
+
+        // Output bus selector right inside the Tom header (Main / Out 1..4)
+        strip.outBox.addItemList ({ "Main", "Out 1", "Out 2", "Out 3", "Out 4" }, 1);
+        strip.outBox.setJustificationType (juce::Justification::centredLeft);
+        strip.outBox.setTooltip ("Output bus: Main (stereo through Master FX) or direct stereo Out 1-4 (pre-Master, preserves Pan)");
+        strip.outBox.setColour (juce::ComboBox::backgroundColourId, tomboy::Palette::surfaceDeep);
+        strip.outBox.setColour (juce::ComboBox::textColourId, tomboy::Palette::textMain);
+        strip.outBox.onChange = [this, t, accent]
+        {
+            auto& box = strips[static_cast<size_t> (t)].outBox;
+            const bool isDirect = (box.getSelectedItemIndex() > 0);
+            box.setColour (juce::ComboBox::outlineColourId,
+                           isDirect ? accent.withAlpha (0.78f) : tomboy::Palette::border.brighter (0.12f));
+            box.setColour (juce::ComboBox::arrowColourId,
+                           isDirect ? accent : tomboy::Palette::textMuted);
+            box.repaint();
+        };
+        strip.outAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (
+            apvts, TomBoyAudioProcessor::makeTomParamId (t, "out"), strip.outBox);
+        strip.outBox.onChange();
+        content.addAndMakeVisible (strip.outBox);
 
         for (int k = 0; k < 8; ++k)
         {
@@ -348,29 +390,49 @@ TomBoyAudioProcessorEditor::TomBoyAudioProcessorEditor (TomBoyAudioProcessor& p)
                 isPan,
                 false,
                 isTune);
-            addAndMakeVisible (*strip.knobs[static_cast<size_t> (k)]);
+            strip.knobs[static_cast<size_t> (k)]->setKnobTooltip (kKnobTooltips[k]);
+            content.addAndMakeVisible (*strip.knobs[static_cast<size_t> (k)]);
         }
     }
 
-    // Master footer controls (Punch, Drive, Output — Hero knobs, no Reverb)
-    punchKnob = std::make_unique<LabeledKnob> (apvts, "master_punch", "PUNCH",  tomboy::Palette::masterAccent, false, true, false);
-    driveKnob = std::make_unique<LabeledKnob> (apvts, "master_drive", "DRIVE",  tomboy::Palette::masterAccent, false, true, false);
-    levelKnob = std::make_unique<LabeledKnob> (apvts, "master_level", "OUTPUT", tomboy::Palette::textMain,     false, true, false);
+    // Master footer controls (Punch, Drive, Humanize, Output — Hero knobs, no Reverb)
+    punchKnob    = std::make_unique<LabeledKnob> (apvts, "master_punch",    "PUNCH",    tomboy::Palette::masterAccent,  false, true, false);
+    driveKnob    = std::make_unique<LabeledKnob> (apvts, "master_drive",    "DRIVE",    tomboy::Palette::masterAccent,  false, true, false);
+    humanizeKnob = std::make_unique<LabeledKnob> (apvts, "master_humanize", "HUMANIZE", tomboy::Palette::tomAccents[0], false, true, false);
+    levelKnob    = std::make_unique<LabeledKnob> (apvts, "master_level",    "OUTPUT",   tomboy::Palette::textMain,      false, true, false);
 
-    addAndMakeVisible (*punchKnob);
-    addAndMakeVisible (*driveKnob);
-    addAndMakeVisible (*levelKnob);
-    addAndMakeVisible (stereoMeter);
+    punchKnob->setKnobTooltip ("Master transient shaper for extra attack punch on Main Out. Double-click to reset.");
+    driveKnob->setKnobTooltip ("Master asymmetric analog saturation with auto-gain compensation on Main Out. Double-click to reset.");
+    humanizeKnob->setKnobTooltip ("Subtle per-hit variation in pitch, stick tone, shell ring, decay, and level to prevent machine-gunning. Double-click to reset.");
+    levelKnob->setKnobTooltip ("Master output gain with transparent safety limiter on Main Out. Double-click to reset.");
+
+    content.addAndMakeVisible (*punchKnob);
+    content.addAndMakeVisible (*driveKnob);
+    content.addAndMakeVisible (*humanizeKnob);
+    content.addAndMakeVisible (*levelKnob);
+    content.addAndMakeVisible (stereoMeter);
+
+    tooltipWindow = std::make_unique<juce::TooltipWindow> (this, 700);
 
     updateModeUI();
 
-    setSize (kEditorWidth, kEditorHeight);
+    content.setBounds (0, 0, kBaseWidth, kBaseHeight);
+    addAndMakeVisible (content);
+
+    // Proportional scaling (75% .. 200%, locked aspect ratio)
+    setSize (kBaseWidth, kBaseHeight);
+    setResizable (true, true);
+    setResizeLimits (630, 462, 1680, 1232);
+    if (auto* boundsConstrainer = getConstrainer())
+        boundsConstrainer->setFixedAspectRatio (static_cast<double> (kBaseWidth) / static_cast<double> (kBaseHeight));
+
     startTimerHz (30);
 }
 
 TomBoyAudioProcessorEditor::~TomBoyAudioProcessorEditor()
 {
     stopTimer();
+    tooltipWindow.reset();
     setLookAndFeel (nullptr);
 }
 
@@ -507,7 +569,7 @@ void TomBoyAudioProcessorEditor::updateModeUI()
     for (int t = 0; t < TomBoyAudioProcessor::kNumToms; ++t)
         strips[static_cast<size_t> (t)].pad->setChromaticState (chrom, t == srcTom);
 
-    repaint();
+    content.repaint();
 }
 
 void TomBoyAudioProcessorEditor::timerCallback()
@@ -524,17 +586,17 @@ void TomBoyAudioProcessorEditor::timerCallback()
 
     for (int t = 0; t < TomBoyAudioProcessor::kNumToms; ++t)
     {
-        const float trig = audioProcessor.consumeTomTriggerVisual (t);
-        auto& glow = padGlow[static_cast<size_t> (t)];
-        if (trig > glow)
-            glow = trig;
+        const float midiTrig = audioProcessor.consumeTomMidiVisual (t);
+        auto& led = padMidiLed[static_cast<size_t> (t)];
+        if (midiTrig > 0.0f)
+            led = 1.0f;
         else
-            glow *= 0.80f;
+            led *= 0.84f;
 
-        if (glow < 0.005f)
-            glow = 0.0f;
+        if (led < 0.005f)
+            led = 0.0f;
 
-        strips[static_cast<size_t> (t)].pad->setFlashLevel (glow);
+        strips[static_cast<size_t> (t)].pad->setMidiLedLevel (led);
     }
 
     const float pkL = audioProcessor.consumeOutputPeakL();
@@ -547,8 +609,20 @@ void TomBoyAudioProcessorEditor::timerCallback()
 //==============================================================================
 void TomBoyAudioProcessorEditor::paint (juce::Graphics& g)
 {
+    g.fillAll (tomboy::Palette::bg);
+}
+
+void TomBoyAudioProcessorEditor::resized()
+{
+    const float sx = static_cast<float> (getWidth())  / static_cast<float> (kBaseWidth);
+    const float sy = static_cast<float> (getHeight()) / static_cast<float> (kBaseHeight);
+    content.setTransform (juce::AffineTransform::scale (sx, sy));
+}
+
+void TomBoyAudioProcessorEditor::paintContent (juce::Graphics& g)
+{
     juce::ColourGradient bgGrad (tomboy::Palette::bg.brighter (0.03f), 0.0f, 0.0f,
-                                 tomboy::Palette::bg.darker (0.20f),   0.0f, static_cast<float> (getHeight()),
+                                 tomboy::Palette::bg.darker (0.20f),   0.0f, static_cast<float> (kBaseHeight),
                                  false);
     g.setGradientFill (bgGrad);
     g.fillAll();
@@ -557,7 +631,7 @@ void TomBoyAudioProcessorEditor::paint (juce::Graphics& g)
     g.setColour (tomboy::Palette::surface);
     g.fillRect (headerBounds);
     g.setColour (tomboy::Palette::border);
-    g.drawHorizontalLine (headerBounds.getBottom() - 1, 0.0f, static_cast<float> (getWidth()));
+    g.drawHorizontalLine (headerBounds.getBottom() - 1, 0.0f, static_cast<float> (kBaseWidth));
 
     // Header Branding: Boomulator layout (plain colored text beside title, no pill box)
     // using official _template BrandColours::dark() palette (#E59B38 Warm Studio Amber)
@@ -625,9 +699,9 @@ void TomBoyAudioProcessorEditor::paint (juce::Graphics& g)
     g.drawText ("OUT L / R", meterLabelRect, juce::Justification::centredLeft, false);
 }
 
-void TomBoyAudioProcessorEditor::resized()
+void TomBoyAudioProcessorEditor::layoutContent()
 {
-    auto area = getLocalBounds();
+    auto area = content.getLocalBounds();
 
     // 1. Header bar (54 px)
     headerBounds = area.removeFromTop (54);
@@ -665,17 +739,19 @@ void TomBoyAudioProcessorEditor::resized()
 
     {
         auto m = masterBounds.reduced (14, 8);
-        m.removeFromLeft (112); // MASTER label area
+        m.removeFromLeft (102); // MASTER label area
 
-        const int knobW = 94;
-        const int knobGap = 16;
+        const int knobW   = 88;
+        const int knobGap = 12;
         punchKnob->setBounds (m.removeFromLeft (knobW));
         m.removeFromLeft (knobGap);
         driveKnob->setBounds (m.removeFromLeft (knobW));
         m.removeFromLeft (knobGap);
+        humanizeKnob->setBounds (m.removeFromLeft (knobW));
+        m.removeFromLeft (knobGap);
         levelKnob->setBounds (m.removeFromLeft (knobW));
 
-        m.removeFromLeft (26);
+        m.removeFromLeft (20);
         auto meterArea = m.reduced (0, 14);
         meterArea.removeFromTop (18); // space for "OUT L / R" label
         stereoMeter.setBounds (meterArea.withHeight (22));
@@ -698,7 +774,15 @@ void TomBoyAudioProcessorEditor::resized()
         strip.cardBounds = col;
 
         auto inner = col.reduced (8, 8);
-        strip.pad->setBounds (inner.removeFromTop (50));
+        auto padArea = inner.removeFromTop (50);
+        strip.pad->setBounds (padArea);
+
+        // Compact output routing menu on the right side of the Tom header
+        const int boxW = 68;
+        const int boxH = 22;
+        strip.outBox.setBounds (padArea.getRight() - boxW - 7,
+                                padArea.getCentreY() - boxH / 2,
+                                boxW, boxH);
         inner.removeFromTop (8);
 
         const int rows = 4;

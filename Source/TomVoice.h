@@ -1,3 +1,11 @@
+/*
+  ==============================================================================
+
+    TomBoy - TomVoice.h
+
+  ==============================================================================
+*/
+
 #pragma once
 
 #include <JuceHeader.h>
@@ -110,13 +118,18 @@ public:
         mode1Phase = 0.0f;
         mode2Phase = 0.0f;
         fmPhase = 0.0f;
+        knockPhase = 0.0f;
         ampEnv = 0.0f;
         pitchEnv = 0.0f;
+        tensionEnv = 0.0f;
         shellEnv = 0.0f;
         snapEnv = 0.0f;
+        knockEnv = 0.0f;
         noiseEnv = 0.0f;
         attackEnv = 0.0f;
+        bodyAttackEnv = 0.0f;
         clickFilter.reset();
+        slapFilter.reset();
         noiseFilter.reset();
     }
 
@@ -124,22 +137,40 @@ public:
                   int noteNumber,
                   float velocity,
                   float overrideFreqHz,
-                  const TomParams& p) noexcept
+                  const TomParams& p,
+                  float humanizeAmount = 0.0f) noexcept
     {
         active       = true;
         tomIndex     = sourceTomIndex;
         midiNote     = noteNumber;
         ageSamples   = 0;
-        vel          = juce::jlimit (0.05f, 1.0f, velocity);
-        velGain      = 0.25f + 0.75f * (vel * vel * 0.45f + vel * 0.55f);
+        vel          = juce::jlimit (0.015f, 1.0f, velocity);
+        const float velSq = vel * vel;
+
+        const float hum = juce::jlimit (0.0f, 1.0f, humanizeAmount);
+        // Subtle per-hit organic variations (different stick impact position & angle on the drumhead)
+        const float rPitch = noiseGen.nextFloat() * hum; // -hum..+hum
+        const float rTone  = noiseGen.nextFloat() * hum;
+        const float rShell = noiseGen.nextFloat() * hum;
+        const float rDecay = noiseGen.nextFloat() * hum;
+        const float rGain  = noiseGen.nextFloat() * hum;
+        const float rPhase = noiseGen.nextFloat() * hum;
+
+        // True percussion dynamic range (~36 dB across playable velocities) + subtle +/- 6% micro-level variation
+        velGain      = std::pow (vel, 2.15f) * (1.0f + 0.06f * rGain);
 
         baseFreqHz   = (overrideFreqHz > 0.0f) ? overrideFreqHz : p.tuneHz;
+        // Up to +/- 16 cents micro-pitch drift (stays strictly musical even in Chromatic mode)
+        baseFreqHz  *= std::pow (2.0f, (0.16f * rPitch) / 12.0f);
         baseFreqHz   = juce::jlimit (28.0f, 1200.0f, baseFreqHz);
 
-        // Snapshot voice timbre parameters at trigger; pan/level can also update smoothly
-        sweepSemitones = p.sweep * (34.0f + 6.0f * vel); // Up to ~3+ octaves on hard hits
-        shellAmount    = p.shell;
-        snapAmount     = p.snap;
+        // Non-linear drumhead tension modulation: harder strikes stretch the head farther,
+        // raising the starting pitch and intensifying the pitch drop (scales with vel^2)
+        const float sweepVelScale = 0.22f + 0.88f * (0.35f * vel + 0.65f * velSq);
+        sweepSemitones   = p.sweep * 36.0f * sweepVelScale * (1.0f + 0.09f * rDecay);
+        tensionSemitones = 2.4f * velSq * (1.0f + 0.12f * rPitch); // Organic membrane tension glide on hard hits
+        shellAmount    = juce::jlimit (0.0f, 1.0f, p.shell * (1.0f + 0.24f * rShell));
+        snapAmount     = juce::jlimit (0.0f, 1.0f, p.snap  * (1.0f + 0.16f * rTone));
         noiseAmount    = p.noise;
         panValue       = p.pan;
         levelValue     = p.level;
@@ -149,50 +180,72 @@ public:
         panL = std::cos (panAngle);
         panR = std::sin (panAngle);
 
-        // Phase reset for consistent, punchy attack transient
+        // Keep fundamental phase at 0 for consistent low-end punch; subtly vary overtone/knock phases when humanizing
         bodyPhase  = 0.0f;
-        mode1Phase = 0.0f;
-        mode2Phase = 0.0f;
-        fmPhase    = 0.0f;
+        mode1Phase = (hum > 0.001f) ? (0.5f * (rPhase + 1.0f) * hum * 0.45f) : 0.0f;
+        mode2Phase = (hum > 0.001f) ? (0.5f * (rShell + 1.0f) * hum * 0.45f) : 0.0f;
+        fmPhase    = (hum > 0.001f) ? (0.5f * (rTone  + 1.0f) * hum * 0.35f) : 0.0f;
+        knockPhase = (hum > 0.001f) ? (0.5f * (rGain  + 1.0f) * hum * 0.25f) : 0.0f;
 
         // Envelope initial states
-        ampEnv    = 1.0f;
-        pitchEnv  = 1.0f;
-        shellEnv  = 1.0f;
-        snapEnv   = 1.0f;
-        noiseEnv  = 1.0f;
-        attackEnv = 0.0f;
+        ampEnv        = 1.0f;
+        pitchEnv      = 1.0f;
+        tensionEnv    = 1.0f;
+        shellEnv      = 1.0f;
+        snapEnv       = 1.0f;
+        knockEnv      = 1.0f;
+        noiseEnv      = 1.0f;
+        attackEnv     = 0.0f;
+        bodyAttackEnv = 0.0f;
 
-        // Micro anti-click attack (~0.35 ms)
-        attackStep = 1.0f / juce::jmax (1.0f, sampleRate * 0.00035f);
+        // Ultra-fast anti-DC edge for the stick strike (~0.08 ms), slightly softer bloom for body (~0.9 ms)
+        // so the stick/mallet impact lands cleanly ahead of peak membrane excursion
+        attackStep     = 1.0f / juce::jmax (1.0f, sampleRate * 0.00008f);
+        bodyAttackStep = 1.0f / juce::jmax (1.0f, sampleRate * 0.0009f);
 
-        // Exponential decay coefficients
-        const float decaySec = juce::jlimit (0.035f, 2.0f, p.decayMs * 0.001f);
+        // Exponential decay coefficients (very soft taps decay slightly tighter than hard accents)
+        const float decaySec = juce::jlimit (0.035f, 2.0f, p.decayMs * 0.001f * (0.78f + 0.24f * vel) * (1.0f + 0.10f * rDecay));
         ampDecayCoeff = std::exp (-6.2f / (decaySec * sampleRate));
 
-        // Pitch sweep decays fast (18 ms .. 110 ms scaled by sweep & decay)
-        const float pitchDecaySec = juce::jlimit (0.016f, 0.14f, 0.022f + p.sweep * 0.055f + decaySec * 0.06f);
+        // Pitch sweep decays fast; harder hits take slightly longer to relax
+        const float pitchVelTime = 0.72f + 0.38f * vel;
+        const float pitchDecaySec = juce::jlimit (0.014f, 0.16f, (0.022f + p.sweep * 0.055f + decaySec * 0.06f) * pitchVelTime);
         pitchDecayCoeff = std::exp (-5.5f / (pitchDecaySec * sampleRate));
+
+        // Secondary slower membrane tension settle (65 ms .. 260 ms)
+        const float tensionDecaySec = juce::jlimit (0.065f, 0.26f, decaySec * 0.36f * (0.8f + 0.25f * vel));
+        tensionDecayCoeff = std::exp (-5.0f / (tensionDecaySec * sampleRate));
 
         // Shell/overtone ring decays slightly faster than the fundamental body
         const float shellDecaySec = juce::jlimit (0.030f, 1.2f, decaySec * (0.48f + 0.30f * p.shell));
         shellDecayCoeff = std::exp (-6.5f / (shellDecaySec * sampleRate));
 
-        // Stick click transient is very tight (2.5 ms .. 7 ms)
-        const float snapDecaySec = 0.0025f + 0.0045f * (0.4f + 0.6f * p.snap);
-        snapDecayCoeff = std::exp (-6.5f / (snapDecaySec * sampleRate));
+        // Dual-layer stick/mallet strike:
+        // 1) Woody knock / mallet impact body (~8..15 ms)
+        const float knockDecaySec = 0.0085f + 0.0055f * (0.4f + 0.6f * p.snap) * (0.8f + 0.3f * vel);
+        knockDecayCoeff = std::exp (-6.0f / (knockDecaySec * sampleRate));
+        knockFreqHz     = juce::jlimit (360.0f, 1350.0f, (baseFreqHz * 2.9f + 360.0f + vel * 240.0f) * (1.0f + 0.16f * rTone));
+
+        // 2) Mylar skin slap / stick tip crack (~4..11 ms, crisper and punchier on hard strikes)
+        const float snapDecaySec = 0.0040f + 0.0065f * (0.35f + 0.65f * p.snap) * (0.75f + 0.4f * vel);
+        snapDecayCoeff = std::exp (-6.0f / (snapDecaySec * sampleRate));
 
         // Noise burst (Simmons / snare-wire / head air): 12 ms .. 140 ms
         const float noiseDecaySec = juce::jlimit (0.012f, 0.18f, 0.018f + p.noise * 0.085f + decaySec * 0.05f);
         noiseDecayCoeff = std::exp (-6.0f / (noiseDecaySec * sampleRate));
 
-        // Configure transient & noise filters scaled by drum pitch & velocity
+        // Configure transient & noise filters scaled strongly by drum pitch, velocity & stick-position humanize
+        const float toneMult = 1.0f + 0.18f * rTone;
         clickFilter.reset();
-        const float clickCutoff = juce::jlimit (900.0f, 5200.0f, baseFreqHz * 7.5f + 1200.0f + vel * 950.0f);
-        clickFilter.setBandpass (clickCutoff, 2.4f, sampleRate);
+        const float clickCutoff = juce::jlimit (850.0f, 4800.0f, (baseFreqHz * 5.2f + 820.0f + velSq * 1950.0f) * toneMult);
+        clickFilter.setBandpass (clickCutoff, 1.15f, sampleRate);
+
+        slapFilter.reset();
+        const float slapCutoff = juce::jlimit (2100.0f, 7200.0f, (2100.0f + baseFreqHz * 3.0f + velSq * 2600.0f) * toneMult);
+        slapFilter.setBandpass (slapCutoff, 0.85f, sampleRate);
 
         noiseFilter.reset();
-        const float noiseCutoff = juce::jlimit (650.0f, 6500.0f, baseFreqHz * 5.0f + 900.0f + p.shell * 1400.0f);
+        const float noiseCutoff = juce::jlimit (550.0f, 6800.0f, (baseFreqHz * 4.2f + 700.0f + p.shell * 1300.0f + vel * 700.0f) * (1.0f + 0.14f * rShell));
         noiseFilter.setBandpass (noiseCutoff, 1.15f, sampleRate);
     }
 
@@ -210,11 +263,25 @@ public:
         if (! active)
             return;
 
+        const float sample = renderNextSample();
+        outL += sample * panL;
+        outR += sample * panR;
+    }
+
+    bool isActive() const noexcept       { return active; }
+    int getTomIndex() const noexcept     { return tomIndex; }
+    int getMidiNote() const noexcept     { return midiNote; }
+    uint64_t getAge() const noexcept     { return ageSamples; }
+
+private:
+    float renderNextSample() noexcept
+    {
         ++ageSamples;
 
-        // Instantaneous pitch with exponential sweep
-        const float freqMult = std::pow (2.0f, (sweepSemitones * pitchEnv) / 12.0f);
-        const float instFreq = juce::jmin (sampleRate * 0.42f, baseFreqHz * freqMult);
+        // Instantaneous pitch with fast attack sweep + organic membrane tension settle
+        const float totalPitchSt = sweepSemitones * pitchEnv + tensionSemitones * tensionEnv;
+        const float freqMult     = std::pow (2.0f, totalPitchSt / 12.0f);
+        const float instFreq     = juce::jmin (sampleRate * 0.42f, baseFreqHz * freqMult);
 
         const float twoPi = juce::MathConstants<float>::twoPi;
 
@@ -226,7 +293,7 @@ public:
         if (fmPhase >= 1.0f) fmPhase -= 1.0f;
 
         const float fmOsc = std::sin (twoPi * fmPhase);
-        const float fmIndex = shellAmount * shellAmount * 1.85f * shellEnv * (0.6f + 0.4f * vel);
+        const float fmIndex = shellAmount * shellAmount * 1.95f * shellEnv * (0.25f + 0.75f * vel);
 
         bodyPhase += instFreq * invSampleRate;
         if (bodyPhase >= 1.0f) bodyPhase -= 1.0f;
@@ -248,46 +315,55 @@ public:
         const float bodyMix = warmBody * (1.0f - 0.18f * shellAmount)
                             + modalRing * (shellAmount * 0.65f);
 
-        // Stick click transient (filtered impulse + sharp pitch-burst)
+        // Dual-layer Stick / Mallet Strike transient (soft touch on ghost notes -> crisp crack on accents)
         const float noiseSample = noiseGen.nextFloat();
-        const float snapSource  = (noiseSample * 0.75f + std::sin (twoPi * bodyPhase * 3.0f) * 0.45f) * snapEnv;
-        const float snapSignal  = clickFilter.processBandpass (snapSource) * snapAmount * (1.45f + 0.7f * vel);
+        const float velSq       = vel * vel;
+        const float stickDrive  = (0.10f * velSq) + snapAmount * (0.18f + 1.38f * velSq);
+
+        // Layer 1: Woody stick-on-head knock (fast pitch-dropping damped resonance)
+        const float instKnockFreq = knockFreqHz * (0.65f + 0.75f * knockEnv);
+        knockPhase += instKnockFreq * invSampleRate;
+        if (knockPhase >= 1.0f) knockPhase -= 1.0f;
+        const float knockSignal = std::sin (twoPi * knockPhase) * knockEnv * stickDrive * 0.65f;
+
+        // Layer 2: Crisp mylar skin slap & stick tip crack
+        const float midClick   = clickFilter.processBandpass (noiseSample) * snapEnv;
+        const float brightSlap = slapFilter.processBandpass (noiseSample) * snapEnv * snapEnv;
+        const float snapSignal = (midClick * 1.45f + brightSlap * (0.45f + 1.45f * velSq)) * stickDrive;
 
         // Simmons / acoustic head air noise burst
         const float noiseFiltered = noiseFilter.processBandpass (noiseSample);
-        const float noiseSignal   = noiseFiltered * noiseEnv * noiseAmount * (0.95f + 0.45f * vel);
+        const float noiseSignal   = noiseFiltered * noiseEnv * noiseAmount * (0.45f + 0.95f * vel);
 
-        // Smooth micro-attack to avoid hard step click
+        // Separate micro-attacks: stick impact hits immediately, body blooms ~0.9 ms behind it
         if (attackEnv < 1.0f)
             attackEnv = juce::jmin (1.0f, attackEnv + attackStep);
+        if (bodyAttackEnv < 1.0f)
+            bodyAttackEnv = juce::jmin (1.0f, bodyAttackEnv + bodyAttackStep);
 
         // Combine voice components
-        float sample = (bodyMix * ampEnv + snapSignal + noiseSignal) * attackEnv * velGain * levelValue;
+        const float bodyStage   = bodyMix * ampEnv * bodyAttackEnv;
+        const float strikeStage = (knockSignal + snapSignal) * attackEnv;
+        float sample = (bodyStage + strikeStage + noiseSignal * attackEnv) * velGain * levelValue;
 
         // Gentle per-voice analog headroom rounding
         sample = std::tanh (sample * 1.05f) * 0.92f;
 
-        outL += sample * panL;
-        outR += sample * panR;
-
         // Advance envelopes
-        ampEnv   *= ampDecayCoeff;
-        pitchEnv *= pitchDecayCoeff;
-        shellEnv *= shellDecayCoeff;
-        snapEnv  *= snapDecayCoeff;
-        noiseEnv *= noiseDecayCoeff;
+        ampEnv     *= ampDecayCoeff;
+        pitchEnv   *= pitchDecayCoeff;
+        tensionEnv *= tensionDecayCoeff;
+        shellEnv   *= shellDecayCoeff;
+        knockEnv   *= knockDecayCoeff;
+        snapEnv    *= snapDecayCoeff;
+        noiseEnv   *= noiseDecayCoeff;
 
         // Voice deactivation threshold
-        if (ampEnv < 0.00025f && noiseEnv < 0.00025f && snapEnv < 0.00025f)
+        if (ampEnv < 0.00025f && noiseEnv < 0.00025f && snapEnv < 0.00025f && knockEnv < 0.00025f)
             active = false;
+
+        return sample;
     }
-
-    bool isActive() const noexcept       { return active; }
-    int getTomIndex() const noexcept     { return tomIndex; }
-    int getMidiNote() const noexcept     { return midiNote; }
-    uint64_t getAge() const noexcept     { return ageSamples; }
-
-private:
     float sampleRate    = 44100.0f;
     float invSampleRate = 1.0f / 44100.0f;
 
@@ -299,8 +375,9 @@ private:
     float baseFreqHz     = 140.0f;
     float vel            = 1.0f;
     float velGain        = 1.0f;
-    float sweepSemitones = 12.0f;
-    float shellAmount    = 0.25f;
+    float sweepSemitones   = 12.0f;
+    float tensionSemitones = 0.0f;
+    float shellAmount      = 0.25f;
     float snapAmount     = 0.35f;
     float noiseAmount    = 0.12f;
     float panValue       = 0.0f;
@@ -308,26 +385,35 @@ private:
     float panL           = 0.7071f;
     float panR           = 0.7071f;
 
-    float bodyPhase  = 0.0f;
-    float mode1Phase = 0.0f;
-    float mode2Phase = 0.0f;
-    float fmPhase    = 0.0f;
+    float bodyPhase   = 0.0f;
+    float mode1Phase  = 0.0f;
+    float mode2Phase  = 0.0f;
+    float fmPhase     = 0.0f;
+    float knockPhase  = 0.0f;
+    float knockFreqHz = 680.0f;
 
-    float ampEnv    = 0.0f;
-    float pitchEnv  = 0.0f;
-    float shellEnv  = 0.0f;
-    float snapEnv   = 0.0f;
-    float noiseEnv  = 0.0f;
-    float attackEnv = 0.0f;
+    float ampEnv        = 0.0f;
+    float pitchEnv      = 0.0f;
+    float tensionEnv    = 0.0f;
+    float shellEnv      = 0.0f;
+    float knockEnv      = 0.0f;
+    float snapEnv       = 0.0f;
+    float noiseEnv      = 0.0f;
+    float attackEnv     = 0.0f;
+    float bodyAttackEnv = 0.0f;
 
-    float attackStep      = 0.05f;
-    float ampDecayCoeff   = 0.999f;
-    float pitchDecayCoeff = 0.99f;
-    float shellDecayCoeff = 0.998f;
-    float snapDecayCoeff  = 0.97f;
-    float noiseDecayCoeff = 0.99f;
+    float attackStep        = 0.05f;
+    float bodyAttackStep    = 0.02f;
+    float ampDecayCoeff     = 0.999f;
+    float pitchDecayCoeff   = 0.99f;
+    float tensionDecayCoeff = 0.995f;
+    float shellDecayCoeff   = 0.998f;
+    float knockDecayCoeff   = 0.985f;
+    float snapDecayCoeff    = 0.97f;
+    float noiseDecayCoeff   = 0.99f;
 
     SimpleSVF clickFilter;
+    SimpleSVF slapFilter;
     SimpleSVF noiseFilter;
     FastNoise noiseGen;
 };

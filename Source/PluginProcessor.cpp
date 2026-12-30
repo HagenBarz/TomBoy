@@ -1,10 +1,18 @@
+/*
+  ==============================================================================
+
+    TomBoy - PluginProcessor.cpp
+
+  ==============================================================================
+*/
+
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
 namespace
 {
-constexpr const char* kTomNames[TomBoyAudioProcessor::kNumToms]      = { "HIGH", "MID", "LOW", "FLOOR" };
-constexpr const char* kTomMidiLabels[TomBoyAudioProcessor::kNumToms] = { "D2",   "B1",  "A1",  "F1"    };
+constexpr const char* kTomNames[TomBoyAudioProcessor::kNumToms]      = { "HIGH", "MID",     "LOW", "FLOOR"   };
+constexpr const char* kTomMidiLabels[TomBoyAudioProcessor::kNumToms] = { "D2",   "B1 / C2", "A1",  "F1 / G1" };
 
 inline void atomicUpdateMax (std::atomic<float>& target, float candidate) noexcept
 {
@@ -114,6 +122,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout TomBoyAudioProcessor::create
             juce::ParameterID (makeTomParamId (t, "level"), 1),
             namePrefix + "Level", juce::NormalisableRange<float> (0.0f, 1.0f, 0.001f), def.level,
             juce::AudioParameterFloatAttributes().withStringFromValueFunction (pctFormat)));
+
+        params.push_back (std::make_unique<juce::AudioParameterChoice> (
+            juce::ParameterID (makeTomParamId (t, "out"), 1),
+            namePrefix + "Output",
+            juce::StringArray { "Main", "Out 1", "Out 2", "Out 3", "Out 4" },
+            0));
     }
 
     params.push_back (std::make_unique<juce::AudioParameterChoice> (
@@ -139,6 +153,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout TomBoyAudioProcessor::create
         juce::AudioParameterFloatAttributes().withStringFromValueFunction (pctFormat)));
 
     params.push_back (std::make_unique<juce::AudioParameterFloat> (
+        juce::ParameterID ("master_humanize", 1),
+        "Humanize", juce::NormalisableRange<float> (0.0f, 1.0f, 0.001f), initPreset.masterHumanize,
+        juce::AudioParameterFloatAttributes().withStringFromValueFunction (pctFormat)));
+
+    params.push_back (std::make_unique<juce::AudioParameterFloat> (
         juce::ParameterID ("master_level", 1),
         "Master Level", juce::NormalisableRange<float> (-24.0f, 6.0f, 0.1f), initPreset.masterLevelDb,
         juce::AudioParameterFloatAttributes().withStringFromValueFunction (dbFormat)));
@@ -152,9 +171,13 @@ TomBoyAudioProcessor::TomBoyAudioProcessor()
     : AudioProcessor (BusesProperties()
                      #if ! JucePlugin_IsMidiEffect
                       #if ! JucePlugin_IsSynth
-                       .withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                       .withInput  ("Input",    juce::AudioChannelSet::stereo(), true)
                       #endif
-                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true)
+                       .withOutput ("Main Out", juce::AudioChannelSet::stereo(), true)
+                       .withOutput ("Out 1",    juce::AudioChannelSet::stereo(), true)
+                       .withOutput ("Out 2",    juce::AudioChannelSet::stereo(), true)
+                       .withOutput ("Out 3",    juce::AudioChannelSet::stereo(), true)
+                       .withOutput ("Out 4",    juce::AudioChannelSet::stereo(), true)
                      #endif
                        ),
 #else
@@ -173,16 +196,18 @@ TomBoyAudioProcessor::TomBoyAudioProcessor()
         p.noise = apvts.getRawParameterValue (makeTomParamId (t, "noise"));
         p.pan   = apvts.getRawParameterValue (makeTomParamId (t, "pan"));
         p.level = apvts.getRawParameterValue (makeTomParamId (t, "level"));
+        p.out   = apvts.getRawParameterValue (makeTomParamId (t, "out"));
 
         uiTriggerVel[static_cast<size_t> (t)].store (0.0f, std::memory_order_relaxed);
-        tomVisualPeak[static_cast<size_t> (t)].store (0.0f, std::memory_order_relaxed);
+        tomMidiPeak[static_cast<size_t> (t)].store (0.0f, std::memory_order_relaxed);
     }
 
-    playModePtr    = apvts.getRawParameterValue ("play_mode");
-    chromTomPtr    = apvts.getRawParameterValue ("chrom_tom");
-    masterPunchPtr = apvts.getRawParameterValue ("master_punch");
-    masterDrivePtr = apvts.getRawParameterValue ("master_drive");
-    masterLevelPtr = apvts.getRawParameterValue ("master_level");
+    playModePtr       = apvts.getRawParameterValue ("play_mode");
+    chromTomPtr       = apvts.getRawParameterValue ("chrom_tom");
+    masterPunchPtr    = apvts.getRawParameterValue ("master_punch");
+    masterDrivePtr    = apvts.getRawParameterValue ("master_drive");
+    masterHumanizePtr = apvts.getRawParameterValue ("master_humanize");
+    masterLevelPtr    = apvts.getRawParameterValue ("master_level");
 
     presetManager.initialize();
 }
@@ -269,6 +294,8 @@ void TomBoyAudioProcessor::prepareToPlay (double sampleRate, int /*samplesPerBlo
         voices[static_cast<size_t> (i)].prepare (sampleRate, 0x9E3779B9u ^ (static_cast<uint32_t> (i) * 2654435761u + 17u));
 
     masterBus.prepare (sampleRate);
+    for (auto& aux : auxOutBuses)
+        aux.prepare (sampleRate);
 }
 
 void TomBoyAudioProcessor::releaseResources()
@@ -276,6 +303,8 @@ void TomBoyAudioProcessor::releaseResources()
     for (auto& v : voices)
         v.reset();
     masterBus.reset();
+    for (auto& aux : auxOutBuses)
+        aux.reset();
 }
 
 #ifndef JucePlugin_PreferredChannelConfigurations
@@ -285,9 +314,22 @@ bool TomBoyAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) c
     juce::ignoreUnused (layouts);
     return true;
    #else
-    if (layouts.getMainOutputChannelSet() != juce::AudioChannelSet::mono()
-     && layouts.getMainOutputChannelSet() != juce::AudioChannelSet::stereo())
+    if (layouts.outputBuses.isEmpty())
         return false;
+
+    const auto mainOut = layouts.getMainOutputChannelSet();
+    if (mainOut != juce::AudioChannelSet::mono() && mainOut != juce::AudioChannelSet::stereo())
+        return false;
+
+    // Auxiliary stereo outputs (Out 1..4) may be stereo, mono, or disabled by the host
+    for (int busIdx = 1; busIdx < layouts.outputBuses.size(); ++busIdx)
+    {
+        const auto& set = layouts.outputBuses.getReference (busIdx);
+        if (! set.isDisabled()
+            && set != juce::AudioChannelSet::stereo()
+            && set != juce::AudioChannelSet::mono())
+            return false;
+    }
 
    #if ! JucePlugin_IsSynth
     if (layouts.getMainOutputChannelSet() != layouts.getMainInputChannelSet())
@@ -315,26 +357,29 @@ tomboy::TomParams TomBoyAudioProcessor::readTomParams (int tomIndex) const noexc
     return p;
 }
 
-int TomBoyAudioProcessor::mapMidiNoteToKitTom (int midiNote) noexcept
+int TomBoyAudioProcessor::mapMidiNoteToKitTom (int midiNote, bool& isUpperVariant) noexcept
 {
-    // Standard General MIDI Tom mapping:
-    // 50 (D2)        -> High Tom  (0)
-    // 47 (B1), 48(C2)-> Mid Tom   (1)
-    // 45 (A1)        -> Low Tom   (2)
-    // 41 (F1), 43(G1)-> Floor Tom (3)
+    // Standard General MIDI 6-tom mapping onto 4 voices:
+    // 50 (D2) -> High Tom   (0)
+    // 48 (C2) -> Mid Tom    (1, higher pitched Hi-Mid variant)
+    // 47 (B1) -> Mid Tom    (1, Low-Mid)
+    // 45 (A1) -> Low Tom    (2)
+    // 43 (G1) -> Floor Tom  (3, higher pitched High-Floor variant)
+    // 41 (F1) -> Floor Tom  (3, Low-Floor)
+    isUpperVariant = false;
     switch (midiNote)
     {
         case 50: return 0;
-        case 48:
+        case 48: isUpperVariant = true; return 1;
         case 47: return 1;
         case 45: return 2;
-        case 43:
+        case 43: isUpperVariant = true; return 3;
         case 41: return 3;
         default: return -1;
     }
 }
 
-void TomBoyAudioProcessor::triggerVoice (int tomIndex, int midiNote, float velocity, float overrideFreqHz) noexcept
+void TomBoyAudioProcessor::triggerVoice (int tomIndex, int midiNote, float velocity, float overrideFreqHz, bool fromMidi) noexcept
 {
     const int clampedTom = juce::jlimit (0, kNumToms - 1, tomIndex);
     const auto params = readTomParams (clampedTom);
@@ -372,8 +417,10 @@ void TomBoyAudioProcessor::triggerVoice (int tomIndex, int midiNote, float veloc
         chosen = (oldestSame != nullptr) ? oldestSame : oldestAny;
     }
 
-    chosen->trigger (clampedTom, midiNote, velocity, overrideFreqHz, params);
-    atomicUpdateMax (tomVisualPeak[static_cast<size_t> (clampedTom)], juce::jlimit (0.15f, 1.0f, velocity));
+    const float humanizeAmount = masterHumanizePtr->load (std::memory_order_relaxed);
+    chosen->trigger (clampedTom, midiNote, velocity, overrideFreqHz, params, humanizeAmount);
+    if (fromMidi)
+        atomicUpdateMax (tomMidiPeak[static_cast<size_t> (clampedTom)], juce::jlimit (0.15f, 1.0f, velocity));
 }
 
 void TomBoyAudioProcessor::triggerTomFromUI (int tomIndex, float velocity) noexcept
@@ -385,11 +432,11 @@ void TomBoyAudioProcessor::triggerTomFromUI (int tomIndex, float velocity) noexc
         juce::jlimit (0.1f, 1.0f, velocity), std::memory_order_release);
 }
 
-float TomBoyAudioProcessor::consumeTomTriggerVisual (int tomIndex) noexcept
+float TomBoyAudioProcessor::consumeTomMidiVisual (int tomIndex) noexcept
 {
     if (tomIndex < 0 || tomIndex >= kNumToms)
         return 0.0f;
-    return tomVisualPeak[static_cast<size_t> (tomIndex)].exchange (0.0f, std::memory_order_relaxed);
+    return tomMidiPeak[static_cast<size_t> (tomIndex)].exchange (0.0f, std::memory_order_relaxed);
 }
 
 float TomBoyAudioProcessor::consumeOutputPeakL() noexcept
@@ -408,20 +455,17 @@ void TomBoyAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     juce::ScopedNoDenormals noDenormals;
 
     const int numSamples = buffer.getNumSamples();
-    const int numOutCh   = getTotalNumOutputChannels();
-
-    for (int ch = 0; ch < numOutCh; ++ch)
-        buffer.clear (ch, 0, numSamples);
-
-    if (numSamples <= 0 || numOutCh <= 0)
+    if (numSamples <= 0 || buffer.getNumChannels() <= 0)
         return;
+
+    buffer.clear();
 
     // 1. Handle UI pad triggers right at the start of the block
     for (int t = 0; t < kNumToms; ++t)
     {
         const float vel = uiTriggerVel[static_cast<size_t> (t)].exchange (0.0f, std::memory_order_acq_rel);
         if (vel > 0.0f)
-            triggerVoice (t, -1, vel, 0.0f);
+            triggerVoice (t, -1, vel, 0.0f, false);
     }
 
     // 2. Read block-level parameters
@@ -432,12 +476,16 @@ void TomBoyAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     const float driveAmount = masterDrivePtr->load (std::memory_order_relaxed);
     const float masterGain  = juce::Decibels::decibelsToGain (masterLevelPtr->load (std::memory_order_relaxed));
 
+    // Update live pan, level & output routing per tom
     std::array<float, kNumToms> livePan {};
     std::array<float, kNumToms> liveLevel {};
+    std::array<int, kNumToms>   tomOutBus {}; // 0 = Main, 1..4 = Out 1..4
     for (int t = 0; t < kNumToms; ++t)
     {
-        livePan[static_cast<size_t> (t)]   = tomParamPtrs[static_cast<size_t> (t)].pan->load   (std::memory_order_relaxed);
-        liveLevel[static_cast<size_t> (t)] = tomParamPtrs[static_cast<size_t> (t)].level->load (std::memory_order_relaxed);
+        const auto& tp = tomParamPtrs[static_cast<size_t> (t)];
+        livePan[static_cast<size_t> (t)]   = tp.pan->load   (std::memory_order_relaxed);
+        liveLevel[static_cast<size_t> (t)] = tp.level->load (std::memory_order_relaxed);
+        tomOutBus[static_cast<size_t> (t)] = juce::jlimit (0, kNumAuxOuts, juce::roundToInt (tp.out->load (std::memory_order_relaxed)));
     }
     for (auto& v : voices)
     {
@@ -449,8 +497,29 @@ void TomBoyAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
         }
     }
 
-    auto* outL = buffer.getWritePointer (0);
-    auto* outR = (numOutCh > 1) ? buffer.getWritePointer (1) : nullptr;
+    // Resolve Main Out (bus 0) and Stereo Aux Outputs (buses 1..4)
+    auto mainBuf = getBusBuffer (buffer, false, 0);
+    auto* mainOutL = (mainBuf.getNumChannels() > 0) ? mainBuf.getWritePointer (0) : nullptr;
+    auto* mainOutR = (mainBuf.getNumChannels() > 1) ? mainBuf.getWritePointer (1) : nullptr;
+
+    std::array<float*, kNumAuxOuts> auxOutL {};
+    std::array<float*, kNumAuxOuts> auxOutR {};
+    const int numOutBuses = getBusCount (false);
+    for (int a = 0; a < kNumAuxOuts; ++a)
+    {
+        const int busIdx = a + 1;
+        if (busIdx < numOutBuses)
+        {
+            if (auto* bus = getBus (false, busIdx); bus != nullptr && bus->isEnabled())
+            {
+                auto auxBuf = getBusBuffer (buffer, false, busIdx);
+                if (auxBuf.getNumChannels() > 0)
+                    auxOutL[static_cast<size_t> (a)] = auxBuf.getWritePointer (0);
+                if (auxBuf.getNumChannels() > 1)
+                    auxOutR[static_cast<size_t> (a)] = auxBuf.getWritePointer (1);
+            }
+        }
+    }
 
     float blockPeakL = 0.0f;
     float blockPeakR = 0.0f;
@@ -459,30 +528,64 @@ void TomBoyAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     {
         for (int s = startSample; s < endSample; ++s)
         {
-            float sumL = 0.0f;
-            float sumR = 0.0f;
+            float sumMainL = 0.0f;
+            float sumMainR = 0.0f;
+            std::array<float, kNumAuxOuts> sumAuxL {};
+            std::array<float, kNumAuxOuts> sumAuxR {};
 
             for (auto& v : voices)
             {
-                if (v.isActive())
-                    v.processSample (sumL, sumR);
+                if (! v.isActive())
+                    continue;
+
+                const int ti = v.getTomIndex();
+                const int targetBus = (ti >= 0 && ti < kNumToms) ? tomOutBus[static_cast<size_t> (ti)] : 0;
+
+                if (targetBus >= 1 && targetBus <= kNumAuxOuts
+                    && auxOutL[static_cast<size_t> (targetBus - 1)] != nullptr)
+                {
+                    const auto ai = static_cast<size_t> (targetBus - 1);
+                    v.processSample (sumAuxL[ai], sumAuxR[ai]);
+                }
+                else
+                {
+                    v.processSample (sumMainL, sumMainR);
+                }
             }
 
-            masterBus.processStereoSample (sumL, sumR, punchAmount, driveAmount, masterGain);
+            masterBus.processStereoSample (sumMainL, sumMainR, punchAmount, driveAmount, masterGain);
 
-            if (outR != nullptr)
+            if (mainOutL != nullptr && mainOutR != nullptr)
             {
-                outL[s] = sumL;
-                outR[s] = sumR;
-                blockPeakL = juce::jmax (blockPeakL, std::abs (sumL));
-                blockPeakR = juce::jmax (blockPeakR, std::abs (sumR));
+                mainOutL[s] = sumMainL;
+                mainOutR[s] = sumMainR;
+                blockPeakL = juce::jmax (blockPeakL, std::abs (sumMainL));
+                blockPeakR = juce::jmax (blockPeakR, std::abs (sumMainR));
             }
-            else
+            else if (mainOutL != nullptr)
             {
-                const float mono = 0.5f * (sumL + sumR);
-                outL[s] = mono;
+                const float mono = 0.5f * (sumMainL + sumMainR);
+                mainOutL[s] = mono;
                 blockPeakL = juce::jmax (blockPeakL, std::abs (mono));
                 blockPeakR = blockPeakL;
+            }
+
+            for (size_t a = 0; a < static_cast<size_t> (kNumAuxOuts); ++a)
+            {
+                if (auxOutL[a] == nullptr)
+                    continue;
+
+                auxOutBuses[a].processStereoSample (sumAuxL[a], sumAuxR[a]);
+
+                if (auxOutR[a] != nullptr)
+                {
+                    auxOutL[a][s] = sumAuxL[a];
+                    auxOutR[a][s] = sumAuxR[a];
+                }
+                else
+                {
+                    auxOutL[a][s] = 0.5f * (sumAuxL[a] + sumAuxR[a]);
+                }
             }
         }
     };
@@ -507,13 +610,26 @@ void TomBoyAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
             if (chromaticMode)
             {
                 const float freqHz = static_cast<float> (juce::MidiMessage::getMidiNoteInHertz (note));
-                triggerVoice (chromSourceTom, note, vel, freqHz);
+                triggerVoice (chromSourceTom, note, vel, freqHz, true);
             }
             else
             {
-                const int kitTom = mapMidiNoteToKitTom (note);
+                bool isUpperVariant = false;
+                const int kitTom = mapMidiNoteToKitTom (note, isUpperVariant);
                 if (kitTom >= 0)
-                    triggerVoice (kitTom, note, vel, 0.0f);
+                {
+                    float overrideFreq = 0.0f;
+                    if (isUpperVariant && kitTom > 0)
+                    {
+                        const float baseFreq     = tomParamPtrs[static_cast<size_t> (kitTom)].tune->load (std::memory_order_relaxed);
+                        const float neighborFreq = tomParamPtrs[static_cast<size_t> (kitTom - 1)].tune->load (std::memory_order_relaxed);
+                        if (neighborFreq > baseFreq * 1.08f)
+                            overrideFreq = juce::jlimit (baseFreq * 1.09f, baseFreq * 1.335f, std::sqrt (baseFreq * neighborFreq));
+                        else
+                            overrideFreq = baseFreq * 1.15535f; // +2.5 semitones fallback
+                    }
+                    triggerVoice (kitTom, note, vel, overrideFreq, true);
+                }
             }
         }
         else if (msg.isAllNotesOff() || msg.isAllSoundOff())
