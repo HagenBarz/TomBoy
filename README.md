@@ -12,7 +12,7 @@ Each of the four tom voices (`High`, `Mid`, `Low`, `Floor`) runs an 8-voice poly
 
 - **Membrane Body & Velocity-Coupled Pitch Tension (`TUNE`, `SWEEP`, `DECAY`)**
   - A phase-locked fundamental oscillator with subtle second-harmonic warmth delivers consistent low-end punch.
-  - **Non-linear drumhead physics (`vel²`)**: Just like a real stretched drumhead, impact pitch behavior scales dynamically with strike force. Soft ghost notes start close to the resting fundamental with a tight drop, while hard hits raise the starting pitch significantly, slightly lengthen pitch relaxation, and introduce a slower secondary membrane tension glide as the head settles back to pitch.
+  - **Non-linear drumhead physics (`vel²`)**: Just like a real stretched drumhead, impact pitch behavior scales dynamically with strike force. Soft ghost notes start close to the resting fundamental with a tight drop, while hard hits raise the starting pitch significantly, lengthen pitch relaxation, and add a smooth secondary membrane tension glide as the head settles back to pitch.
 - **Circular-Membrane & Shell Overtones (`SHELL`)**
   - Synthesizes inharmonic circular-membrane Bessel mode ratios (`1.594×` and `2.136×`) combined with velocity-responsive attack FM — smoothly transitioning from clean analog sine toms to resonant wooden drum shells and metallic industrial tones.
 - **Dual-Layer Stick / Mallet Strike & Head Air (`SNAP`, `NOISE`)**
@@ -20,7 +20,7 @@ Each of the four tom voices (`High`, `Mid`, `Low`, `Floor`) runs an 8-voice poly
   - Micro-attack separation (~`0.9 ms` body bloom behind the immediate stick impact) lets the attack transient sit cleanly in front of the fundamental.
   - A separate filtered noise burst (`NOISE`) adds Simmons-style air rush and 909 membrane snap.
 - **True Percussion Dynamic Range (~36 dB)**
-  - Amplitude follows a wide `vel^2.15` percussion curve without an artificial loudness floor, paired with velocity-linked filter brightness, overtone excitation, stick crack, pitch tension, and subtle decay scaling — from delicate ghost taps to full-force accents.
+  - Amplitude follows a natural `vel^2.15` percussion curve paired with velocity-linked filter brightness, overtone excitation, stick crack, pitch tension, and subtle decay scaling — from delicate ghost taps to full-force accents.
 - **Per-Hit Humanization (`HUMANIZE`)**
   - Independently varies each hit across micro-pitch (up to ±16 cents, staying strictly in tune even in Chromatic Mode), stick impact tone and filter cutoffs, shell overtone balance, decay/sweep, overtone phases (while keeping fundamental phase locked), and micro-level (±0.5 dB) to prevent machine-gunning on fast rolls and fills.
 
@@ -51,8 +51,8 @@ Prebuilt binaries for **Linux (`x86_64`)**, **macOS (Universal `arm64` + `x86_64
 ### Linux (`x86_64`)
 
 ```bash
-unzip TomBoy-v0.9.0-linux-x86_64.zip
-cd TomBoy-v0.9.0-linux-x86_64
+unzip TomBoy-vX.Y.Z-linux-x86_64.zip
+cd TomBoy-vX.Y.Z-linux-x86_64
 ./install.sh
 ```
 
@@ -66,8 +66,8 @@ Manual plugin folders:
 ### macOS (Universal `arm64` + `x86_64`)
 
 ```bash
-unzip TomBoy-v0.9.0-macos-universal.zip
-cd TomBoy-v0.9.0-macos-universal
+unzip TomBoy-vX.Y.Z-macos-universal.zip
+cd TomBoy-vX.Y.Z-macos-universal
 ./install.sh
 ```
 
@@ -81,7 +81,7 @@ Manual plugin folders:
 
 ### Windows (`x86_64`)
 
-Extract `TomBoy-v0.9.0-windows-x86_64.zip` and right-click `install.bat` → **Run as administrator** (use `uninstall.bat` to remove).
+Extract `TomBoy-vX.Y.Z-windows-x86_64.zip` and right-click `install.bat` → **Run as administrator** (use `uninstall.bat` to remove).
 
 Manual plugin folders:
 - **VST3:** `C:\Program Files\Common Files\VST3\Haba the Jut\`
@@ -92,16 +92,16 @@ Manual plugin folders:
 
 ```bash
 # Linux
-sha256sum -c TomBoy-v0.9.0-linux-x86_64.sha256
+sha256sum -c TomBoy-vX.Y.Z-linux-x86_64.sha256
 
 # macOS
-shasum -a 256 -c TomBoy-v0.9.0-macos-universal.sha256
+shasum -a 256 -c TomBoy-vX.Y.Z-macos-universal.sha256
 ```
 
 ```powershell
 # Windows (PowerShell)
-Get-FileHash .\TomBoy-v0.9.0-windows-x86_64.zip -Algorithm SHA256
-Get-Content .\TomBoy-v0.9.0-windows-x86_64.sha256
+Get-FileHash .\TomBoy-vX.Y.Z-windows-x86_64.zip -Algorithm SHA256
+Get-Content .\TomBoy-vX.Y.Z-windows-x86_64.sha256
 ```
 
 ## Building from Source
